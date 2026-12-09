@@ -20,6 +20,8 @@ import app.remotely.data.update.UpdateState
 import app.remotely.data.repo.ChannelDial
 import app.remotely.data.repo.ChannelNow
 import app.remotely.player.ArchiveTimeline
+import app.remotely.player.LivePause
+import app.remotely.player.LiveResume
 import app.remotely.player.AudioTracks
 import app.remotely.player.Phase
 import app.remotely.player.PlaybackTarget
@@ -98,6 +100,8 @@ data class PlaybackUi(
     val needLogin: Boolean = false,
     /** Sound off with the button on a phone; for this run only, every channel. */
     val muted: Boolean = false,
+    /** Live TV on pause stepped back this far with ◀, shown on the banner. */
+    val liveRewindMs: Long = 0,
 )
 
 @UnstableApi
@@ -255,7 +259,8 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
     // ---- live ----
 
     fun switchTo(ch: Channel) {
-        livePausedAtMs = null
+        resetLivePause()
+        archiveFromLive = false
         exitArchiveState()
         _ui.update { it.copy(current = ch, now = null, next = null) }
         player.play(PlaybackTarget.Live(ch))
@@ -303,44 +308,88 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    // ---- phone buttons: pause on air and sound ----
+    // ---- pause on air: held OK, ⏯, the phone's button; ◀ on pause steps back ----
 
-    /** When live TV was paused with the button on a phone; null while it plays. */
-    private var livePausedAtMs: Long? = null
+    private val livePause = LivePause(LIVE_REWIND_STEP_MS, LIVE_WINDOW_MARGIN_MS, LIVE_RESUME_FROM_BUFFER_MS)
+    /** Live TV goes on behind its edge after a pause or ◀: Back jumps to the edge. */
+    private var liveBehind = false
+    private var lastRewindMs = 0L
 
     fun toggleMute() = _ui.update { it.copy(muted = !it.muted) }
 
+    private fun resetLivePause() {
+        livePause.reset()
+        liveBehind = false
+        _ui.update { if (it.liveRewindMs == 0L) it else it.copy(liveRewindMs = 0) }
+    }
+
+    /** The earliest moment the channel's archive keeps; null when it keeps none. */
+    private fun oldestArchiveMs(ch: Channel): Long? = if (ch.hasArchive) c.clock.nowMs() - c.epg.depthFor(ch) else null
+
     /**
-     * ⏸ / ▶ on a phone. In the archive it is the usual pause. On air the picture stops at once and the stream stops
-     * loading once its buffer is full, so the pause costs no traffic. After a short pause the picture goes on from
-     * the buffer; after a longer one the programme goes on from the moment of the pause through the archive, or
-     * live if the channel keeps no archive.
+     * ⏸ / ▶ on air and in the archive. In the archive it is the usual pause. On air the picture stops at once and
+     * the stream stops loading once its buffer is full, so the pause costs no traffic. After a short pause the
+     * picture goes on from the buffer; after a longer one, or after ◀, the programme goes on from that moment
+     * through the archive, or live if the channel keeps no archive.
      */
     fun togglePlayPause() {
         if (_ui.value.archive != null) { togglePause(); return }
         val ch = _ui.value.current ?: return
-        val at = livePausedAtMs
         // Not standing any more (the stream was reopened, say after the app came back): this press pauses again.
-        if (at == null || !player.state.value.paused) {
-            livePausedAtMs = c.clock.nowMs()
+        if (livePause.pausedAtMs == null || !player.state.value.paused) {
+            livePause.pause(c.clock.nowMs(), player.livePictureMs, player.positionMs)
+            _ui.update { it.copy(liveRewindMs = 0) }
             player.setPaused(true)
             showBanner()
             return
         }
-        livePausedAtMs = null
-        if (c.clock.nowMs() - at < LIVE_RESUME_FROM_BUFFER_MS) {
-            player.setPaused(false)
+        goOnAfterPause(ch, livePause.resume(c.clock.nowMs(), hasArchive = oldestArchiveMs(ch) != null))
+    }
+
+    /** OK held on air: pause, or go on when already standing. */
+    fun liveHoldOk() = togglePlayPause()
+
+    /**
+     * ◀ on pause on air: [LIVE_REWIND_STEP_MS] further back. ⏪ while playing pauses and jumps back at once.
+     * Held, a step at most every [ZAP_REPEAT_MS].
+     */
+    fun liveRewind(isRepeat: Boolean = false) {
+        val ch = _ui.value.current ?: return
+        val now = c.clock.nowMs()
+        if (isRepeat && now - lastRewindMs < ZAP_REPEAT_MS) return
+        lastRewindMs = now
+        val oldest = oldestArchiveMs(ch)
+        if (oldest == null) {
+            if (!isRepeat) toast(tr("У этого канала нет архива", "У гэтага канала няма архіва", "This channel keeps no archive"))
+            return
+        }
+        if (livePaused()) {
+            livePause.rewind(oldest)
+            _ui.update { it.copy(liveRewindMs = livePause.rewindMs) }
             showBanner()
             return
         }
-        viewModelScope.launch {
-            val p = runCatching { c.epg.around(ch.code, at) }.getOrDefault(emptyList()).firstOrNull { at >= it.startMs && at < it.endMs }
-            if (p != null && canRecord(ch, p)) playArchive(ch, p, at - p.startMs, continued = true) else switchTo(ch)
+        livePause.pause(now, player.livePictureMs, player.positionMs)
+        livePause.rewind(oldest)
+        goOnAfterPause(ch, livePause.resume(now, hasArchive = true))
+    }
+
+    private fun goOnAfterPause(ch: Channel, how: LiveResume) {
+        _ui.update { it.copy(liveRewindMs = 0) }
+        when (how) {
+            LiveResume.FromBuffer -> { liveBehind = true; player.setPaused(false); showBanner() }
+            is LiveResume.InLive -> { liveBehind = true; player.seekTo(how.positionMs); player.setPaused(false); showBanner() }
+            LiveResume.Live -> switchTo(ch)
+            is LiveResume.FromArchive -> viewModelScope.launch {
+                val at = how.wallMs
+                val p = runCatching { c.epg.around(ch.code, at) }.getOrDefault(emptyList()).firstOrNull { at >= it.startMs && at < it.endMs }
+                if (p != null && canRecord(ch, p)) playArchive(ch, p, at - p.startMs, continued = true, fromLive = true) else switchTo(ch)
+            }
         }
     }
 
-    /** Live TV stands on the phone's pause button. */
-    fun livePaused(): Boolean = livePausedAtMs != null && player.state.value.paused
+    /** Live TV stands on pause. */
+    fun livePaused(): Boolean = livePause.pausedAtMs != null && player.state.value.paused
 
     fun hideBanner() {
         bannerJob?.cancel()
@@ -599,9 +648,16 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
     /** The recording on screen was reached by playing or seeking on, not picked in the programme list. */
     private var continuedRecording = false
 
-    fun playArchive(ch: Channel, p: Programme, offsetMs: Long, continued: Boolean = false) {
-        livePausedAtMs = null
+    /**
+     * The recording on screen was reached from live TV by a pause or ◀ (and perhaps seeking on from there):
+     * Back goes straight on air, without asking.
+     */
+    private var archiveFromLive = false
+
+    fun playArchive(ch: Channel, p: Programme, offsetMs: Long, continued: Boolean = false, fromLive: Boolean = false) {
+        resetLivePause()
         continuedRecording = continued
+        archiveFromLive = fromLive || (continued && archiveFromLive && _ui.value.archive != null)
         dismissDialog()
         previewJob?.cancel()
         seek.cancel()
@@ -640,7 +696,7 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         val tl = ArchiveTimeline(timeline, c.clock.nowMs(), c.epg.depthFor(ch))
         val target = if (direction > 0) tl.next(a.programme) else tl.previous(a.programme)
         when {
-            target != null -> playArchive(ch, target, 0)
+            target != null -> playArchive(ch, target, 0, fromLive = archiveFromLive)
             direction > 0 -> { toast(tr("Дальше — прямой эфир", "Далей — прамы эфір", "Next is live TV")); switchTo(ch) }
             else -> toast(tr("Раньше архив не хранит", "Раней архіў не захоўвае", "The archive goes no further back"))
         }
@@ -770,7 +826,10 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
             u.overlay == Overlay.MENU && u.groupsOpen -> closeGroups()
             u.overlay == Overlay.MENU -> closeOverlays()
             u.overlay == Overlay.LIST -> openMenu()
+            // A short way round from live TV (pause, ◀): straight back on air. A recording picked in the guide asks first.
+            u.archive != null && archiveFromLive -> { toast(tr("Прямой эфир", "Прамы эфір", "Live TV")); backToLive() }
             u.archive != null -> _ui.update { it.copy(dialog = Dialog.ExitArchive) }
+            liveBehind -> { resetLivePause(); player.seekToLiveEdge(); toast(tr("Прямой эфир", "Прамы эфір", "Live TV")); showBanner() }
             u.bannerVisible && u.bannerDetailed -> hideBanner()
             else -> openList()
         }
@@ -820,8 +879,12 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         /** A press this soon after the previous one is zapping through: the stream waits for the presses to stop. */
         const val ZAP_BURST_MS = 600L
         const val BANNER_MS = 5_000L
-        /** A shorter pause on air goes on from the player's buffer, a longer one through the archive. */
+        /** When the stream does not tell the picture's time: a shorter pause goes on from the buffer, a longer one through the archive. */
         const val LIVE_RESUME_FROM_BUFFER_MS = 30_000L
+        /** ◀ on pause on air goes back this far a press. */
+        const val LIVE_REWIND_STEP_MS = 30_000L
+        /** A moment this far inside the live stream's window is still played from it; nearer its start, from the archive. */
+        const val LIVE_WINDOW_MARGIN_MS = 10_000L
         const val DETAILED_BANNER_MS = 10_000L
         /** A recording this much shorter than its programme was cut by the server. */
         const val CUT_MARGIN_MS = 60_000L

@@ -759,6 +759,7 @@ fun Banner(
     ch: Channel, number: Int, now: Programme?, next: Programme?, nowMs: Long, detailed: Boolean, tracks: StreamTracks? = null,
     subtitlesOn: Boolean = false, onSound: () -> Unit = {}, onSubtitles: () -> Unit = {},
     buttons: (@Composable () -> Unit)? = null,
+    livePaused: Boolean = false, rewindMs: Long = 0, canRewind: Boolean = false,
 ) {
     val sounds = tracks?.audio.orEmpty()
     Column(
@@ -798,8 +799,15 @@ fun Banner(
                 Text(tr("Далее", "Далей", "Next") + ": ${ZalaTime.hhmm(it.startMs)}  ${it.title}", fontSize = 19.sp, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (livePaused) {
+            val back = if (rewindMs > 0) "   " + formatDelta(-rewindMs) else ""
+            Text("❚❚ " + tr("Пауза", "Паўза", "Paused") + back, fontSize = 24.sp, color = Palette.Text)
+        }
         KeyHints(
-            if (detailed) listOfNotNull(
+            if (livePaused) listOfNotNull(
+                if (canRewind) "◀" to tr("назад 30 с", "назад 30 с", "back 30 s") else null,
+                "OK" to tr("продолжить", "працягнуць", "continue"),
+            ) else if (detailed) listOfNotNull(
                 "OK" to tr("каналы", "каналы", "channels"),
                 "▶" to tr("программа передач", "праграма перадач", "TV guide"),
                 if (sounds.size > 1) "▼" to tr("сменить звук", "змяніць гук", "change sound") else null,

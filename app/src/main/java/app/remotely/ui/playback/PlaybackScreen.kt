@@ -92,7 +92,7 @@ fun PlaybackScreen(c: AppContainer, onOpenSettings: () -> Unit, onNeedLogin: () 
     LaunchedEffect(targetCode, settings.audio) { c.engine.preferAudio(targetCode?.let { settings.audio[it] }) }
     val rootFocus = remember { FocusRequester() }
     val activity = LocalContext.current as? Activity
-    val okArmed = remember { booleanArrayOf(false) }
+    val okHold = remember { OkHold() }
 
     DisposableEffect(Unit) {
         if (ps.phase == Phase.IDLE && ps.target != null) vm.player.start()
@@ -161,9 +161,19 @@ fun PlaybackScreen(c: AppContainer, onOpenSettings: () -> Unit, onNeedLogin: () 
                     }
                     Overlay.NONE -> {
                         val isOk = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
-                        if (isOk && down) okArmed[0] = true
-                        if (isOk && up && !okArmed[0]) return@onPreviewKeyEvent true
-                        if (isOk && up) okArmed[0] = false
+                        if (isOk) {
+                            // A short press acts on release; held, OK pauses live TV (or goes on) once, its release does nothing.
+                            when (if (down) okHold.down(repeat) else if (up) okHold.up() else null) {
+                                OkAction.SHORT -> when {
+                                    ui.archive != null -> vm.togglePause()
+                                    vm.livePaused() -> vm.togglePlayPause()
+                                    else -> vm.onOk()
+                                }
+                                OkAction.HOLD -> if (ui.archive == null) vm.liveHoldOk()
+                                null -> {}
+                            }
+                            return@onPreviewKeyEvent true
+                        }
                         if (ui.archive != null) archiveKeys(
                             vm, ev.key, down, up, repeat,
                             soundChoice = ps.paused && (playingTracks?.audio?.size ?: 0) > 1,
@@ -273,6 +283,7 @@ fun PlaybackScreen(c: AppContainer, onOpenSettings: () -> Unit, onNeedLogin: () 
                         ch, lists.numberOf(ch), ui.now, ui.next, vm.nowMs(), ui.bannerDetailed, playingTracks?.takeIf { ch.code == targetCode },
                         subtitlesOn = settings.subtitles, onSound = vm::cycleAudio, onSubtitles = vm::toggleSubtitles,
                         buttons = buttons,
+                        livePaused = vm.livePaused() && ps.paused, rewindMs = ui.liveRewindMs, canRewind = ch.hasArchive,
                     )
                 }
             }
@@ -372,8 +383,10 @@ private fun liveKeys(
     Key.ChannelUp -> { if (down) vm.stepChannel(+1, repeat); true }
     Key.ChannelDown -> { if (down) vm.stepChannel(-1, repeat); true }
     Key.MediaAudioTrack -> { if (down && !repeat) vm.cycleAudio(); true }
-    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (up) vm.onOk(); true }
-    Key.DirectionLeft -> { if (down && !repeat) vm.openList(); true }
+    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { if (down && !repeat) vm.togglePlayPause(); true }
+    Key.MediaRewind -> { if (down) vm.liveRewind(repeat); true }
+    // On pause ◀ steps back; otherwise it opens the list, as always.
+    Key.DirectionLeft -> { if (down) { if (vm.livePaused()) vm.liveRewind(repeat) else if (!repeat) vm.openList() }; true }
     Key.DirectionRight -> { if (down && !repeat) ui.current?.let(vm::openEpg); true }
     Key.Info, Key.Menu -> { if (down) vm.showBanner(detailed = true); true }
     else -> false
@@ -387,7 +400,7 @@ private fun archiveKeys(
     vm: PlaybackViewModel, key: Key, down: Boolean, up: Boolean, repeat: Boolean,
     soundChoice: Boolean, subtitlesChoice: Boolean,
 ): Boolean = when (key) {
-    Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> { if (up) vm.togglePause(); true }
+    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { if (up) vm.togglePause(); true }
     Key.DirectionLeft, Key.MediaRewind -> { if (down) vm.seekPress(-1, false, repeat); true }
     Key.DirectionRight, Key.MediaFastForward -> { if (down) vm.seekPress(+1, false, repeat); true }
     Key.DirectionUp -> {

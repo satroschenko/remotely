@@ -379,6 +379,17 @@ class PlayerController(
         freeze.reset(clock.nowMs())
     }
 
+    /** On air: the wall-clock moment of the picture on screen; null when the stream does not tell. */
+    val livePictureMs: Long? get() = engine.progressMarker.takeIf { engineOnTarget && it > EPOCH_2001_MS }
+
+    /** On air behind the live edge (after a pause or ◀): jump to the edge without reopening the stream. */
+    fun seekToLiveEdge() {
+        engine.seekToLive()
+        setPaused(false)
+        watchdog.reset(clock.nowMs())
+        freeze.reset(clock.nowMs())
+    }
+
     fun setMaxHeight(height: Int) = engine.setMaxHeight(height)
 
     fun setSubtitles(on: Boolean) = engine.setSubtitles(on)
@@ -413,3 +424,6 @@ class PlayerController(
         fail(RuntimeException(message))
     }
 }
+
+/** Positions are never this large; a wall-clock time always is. */
+private const val EPOCH_2001_MS = 1_000_000_000_000L
