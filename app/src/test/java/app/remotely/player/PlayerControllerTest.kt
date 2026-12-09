@@ -296,6 +296,15 @@ class PlayerControllerTest {
         assertEquals(1, e.opened.size)
     }
 
+    @Test fun recordingCanOpenOnPauseToShowItsFrame() = runTest {
+        val (c, e, _) = setup()
+        c.play(PlaybackTarget.Archive(ch, prog, 600_000), paused = true)
+        runCurrent()
+        assertFalse(e.playWhenReady)
+        assertTrue(c.state.value.paused)
+        assertEquals(600_000L, e.opened.last().second)
+    }
+
     @Test fun growingRecordingCoversTheWholeProgramme() = runTest {
         val (c, e, s) = setup()
         s.growing = true

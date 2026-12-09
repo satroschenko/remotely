@@ -85,4 +85,18 @@ class LivePauseTest {
     @Test fun rewindWithoutPauseDoesNothing() {
         assertFalse(LivePause().rewind(0))
     }
+
+    @Test fun previewTellsWhereGoingOnWouldLandAndKeepsThePause() {
+        val p = paused()
+        p.rewind(0)
+        assertEquals(LiveResume.InLive(25_000), p.preview(now))
+        p.rewind(0)
+        assertEquals(LiveResume.FromArchive(picture - 60_000), p.preview(now))
+        assertEquals(picture, p.pausedAtMs)
+        assertEquals(60_000, p.rewindMs)
+    }
+
+    @Test fun previewWithoutRewindStaysInTheBuffer() {
+        assertEquals(LiveResume.FromBuffer, paused().preview(now))
+    }
 }

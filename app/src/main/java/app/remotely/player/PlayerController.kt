@@ -110,6 +110,7 @@ class PlayerController(
     /** The recording on screen is a growing stream (a programme on air): it does not end where the programme does. */
     private var growingArchive = false
     private var growingEndSent = false
+    private var openPaused = false
     /** 404s in a row for the current recording, and where it happened. */
     private var notFoundTries = 0
     private var notFoundAtMs = 0L
@@ -134,7 +135,9 @@ class PlayerController(
      * A new channel or recording. The old stream stops at once: asking the portal for the new link can take
      * a while, and the old channel's picture and sound must not go on under the new channel's name.
      */
-    fun play(target: PlaybackTarget) {
+    /** [paused]: open standing on the first frame (a moment picked on pause on air). */
+    fun play(target: PlaybackTarget, paused: Boolean = false) {
+        openPaused = paused
         engine.stop()
         policy.onSuccess()
         archivePositionMs = (target as? PlaybackTarget.Archive)?.startOffsetMs ?: 0
@@ -165,6 +168,10 @@ class PlayerController(
                 freeze.reset(clock.nowMs())
                 engine.open(url, target is PlaybackTarget.Live, if (target is PlaybackTarget.Archive) archivePositionMs else 0)
                 engineOnTarget = true
+                if (openPaused) {
+                    openPaused = false
+                    setPaused(true)
+                }
                 ensureTicking()
             } catch (e: CancellationException) {
                 throw e

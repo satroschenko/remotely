@@ -49,12 +49,14 @@ class LivePause(
         return true
     }
 
-    fun resume(nowMs: Long, hasArchive: Boolean): LiveResume {
+    fun resume(nowMs: Long, hasArchive: Boolean): LiveResume = preview(nowMs, hasArchive).also { reset() }
+
+    /** Where going on now would land, the pause kept: to show that frame while still standing. */
+    fun preview(nowMs: Long, hasArchive: Boolean = true): LiveResume {
         val at = pausedAtMs ?: return LiveResume.FromBuffer
         val back = rewindMs
         val start = windowStartMs
         val waited = nowMs - pausedClockMs
-        reset()
         val target = at - back
         if (start != null) {
             val inWindow = target - (start + waited)
