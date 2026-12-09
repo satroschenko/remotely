@@ -169,7 +169,8 @@ fun PlaybackScreen(c: AppContainer, onOpenSettings: () -> Unit, onNeedLogin: () 
                                     vm.livePaused() -> vm.togglePlayPause()
                                     else -> vm.onOk()
                                 }
-                                OkAction.HOLD -> if (ui.archive == null) vm.liveHoldOk()
+                                // In the archive a slow press is still a press: pause or go on.
+                                OkAction.HOLD -> if (ui.archive == null) vm.liveHoldOk() else vm.togglePause()
                                 null -> {}
                             }
                             return@onPreviewKeyEvent true
@@ -228,7 +229,11 @@ fun PlaybackScreen(c: AppContainer, onOpenSettings: () -> Unit, onNeedLogin: () 
             Box(Modifier.fillMaxSize().pointerInput(Unit) {
                 detectTapGestures {
                     runCatching { rootFocus.requestFocus() } // keep the remote working after a click
-                    if (state.value.ui.archive != null) vm.togglePause() else vm.onOk()
+                    when {
+                        state.value.ui.archive != null -> vm.togglePause()
+                        vm.livePaused() -> vm.togglePlayPause()
+                        else -> vm.onOk()
+                    }
                 }
             }.pointerInput(Unit) {
                 var dy = 0f

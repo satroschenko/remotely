@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -128,6 +129,10 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
     private var timeline: List<Programme> = emptyList()
 
     init {
+        // The stream was opened again (a reconnect, the app back from the background): it plays at the live edge.
+        viewModelScope.launch {
+            player.state.map { it.phase }.distinctUntilChanged().collect { if (it == Phase.CONNECTING || it == Phase.RECONNECTING) liveBehind = false }
+        }
         viewModelScope.launch {
             c.channels.loadCached()
             loadChannels()
@@ -259,6 +264,7 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
     // ---- live ----
 
     fun switchTo(ch: Channel) {
+        resumeJob?.cancel()
         resetLivePause()
         archiveFromLive = false
         exitArchiveState()
@@ -311,6 +317,8 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
     // ---- pause on air: held OK, ⏯, the phone's button; ◀ on pause steps back ----
 
     private val livePause = LivePause(LIVE_REWIND_STEP_MS, LIVE_WINDOW_MARGIN_MS, LIVE_RESUME_FROM_BUFFER_MS)
+    /** Going on after a pause through the archive: the guide is being asked for. A newer press cancels it. */
+    private var resumeJob: Job? = null
     /** Live TV goes on behind its edge after a pause or ◀: Back jumps to the edge. */
     private var liveBehind = false
     private var lastRewindMs = 0L
@@ -380,10 +388,22 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
             LiveResume.FromBuffer -> { liveBehind = true; player.setPaused(false); showBanner() }
             is LiveResume.InLive -> { liveBehind = true; player.seekTo(how.positionMs); player.setPaused(false); showBanner() }
             LiveResume.Live -> switchTo(ch)
-            is LiveResume.FromArchive -> viewModelScope.launch {
-                val at = how.wallMs
-                val p = runCatching { c.epg.around(ch.code, at) }.getOrDefault(emptyList()).firstOrNull { at >= it.startMs && at < it.endMs }
-                if (p != null && canRecord(ch, p)) playArchive(ch, p, at - p.startMs, continued = true, fromLive = true) else switchTo(ch)
+            is LiveResume.FromArchive -> {
+                resumeJob?.cancel()
+                resumeJob = viewModelScope.launch {
+                    val at = how.wallMs
+                    // The guide around the moment; a network blip gets one more try before giving up on it.
+                    val guide = runCatching { c.epg.around(ch.code, at) }.getOrNull()
+                        ?: run { delay(1_000); runCatching { c.epg.around(ch.code, at) }.getOrNull() }
+                    val tl = ArchiveTimeline(guide.orEmpty(), c.clock.nowMs(), c.epg.depthFor(ch))
+                    when (val r = tl.playableFrom(at)) {
+                        is TimelinePoint.InProgramme -> playArchive(ch, r.programme, r.offsetMs, continued = true, fromLive = true)
+                        TimelinePoint.Live -> {
+                            toast(tr("Этого места нет в архиве — прямой эфир", "Гэтага месца няма ў архіве — прамы эфір", "This moment is not in the archive — live TV"))
+                            switchTo(ch)
+                        }
+                    }
+                }
             }
         }
     }

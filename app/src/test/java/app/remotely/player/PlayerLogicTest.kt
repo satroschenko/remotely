@@ -65,6 +65,18 @@ class ArchiveTimelineTest {
     private val now = t("15 22:00:00")
     private val tl = ArchiveTimeline(listOf(d, b, a, c), now, 48 * 3600_000L)
 
+    @Test fun goingOnAfterAPauseLandsInsideTheProgramme() =
+        assertEquals(TimelinePoint.InProgramme(d, 50 * 60_000L), tl.playableFrom(t("15 21:50:00")))
+
+    @Test fun goingOnFromAProgrammeWhoseStartTheArchiveLostTakesTheNextOne() {
+        // The archive keeps 90 minutes: back to 20:30; B (19:00) lost its start, C from 20:30 is whole.
+        val short = ArchiveTimeline(listOf(a, b, c, d), now, 90 * 60_000L)
+        assertEquals(TimelinePoint.InProgramme(c, 0), short.playableFrom(t("15 19:50:00")))
+        val shorter = ArchiveTimeline(listOf(a, b, c, d), now, 80 * 60_000L)
+        // Back to 20:40: C lost its start, D from 21:00.
+        assertEquals(TimelinePoint.InProgramme(d, 0), shorter.playableFrom(t("15 20:45:00")))
+    }
+
     @Test fun resolvesInsideProgramme() =
         assertEquals(TimelinePoint.InProgramme(b, 47 * 60_000L), tl.resolve(t("15 19:47:00")))
 

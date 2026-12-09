@@ -472,6 +472,7 @@ private fun ChannelsPage(c: AppContainer) {
     // The row that gets focus back after a dialog closes or a move ends.
     var anchor by remember { mutableStateOf<String?>(null) }
     val anchorFocus = remember { FocusRequester() }
+    val switchFocus = remember { FocusRequester() }
 
     LaunchedEffect(lists) {
         val l = lists ?: return@LaunchedEffect
@@ -487,8 +488,11 @@ private fun ChannelsPage(c: AppContainer) {
             favs.addAll(ChannelArranger.favouritesToManage(s.favorites, l.manageable))
         }
     }
-    LaunchedEffect(rows.isNotEmpty(), menuFor, favouritesOnly) {
-        if (rows.isNotEmpty() && menuFor == null) runCatching { anchorFocus.requestFocus() }
+    // Focus back on the anchor row after a dialog, a mode switch or a favourite taken out; none left: on the switch.
+    LaunchedEffect(rows.size, menuFor, favouritesOnly) {
+        if (menuFor != null || moving != null) return@LaunchedEffect
+        withFrameNanos { }
+        if (rows.isNotEmpty()) runCatching { anchorFocus.requestFocus() } else runCatching { switchFocus.requestFocus() }
     }
 
     fun finishMove() {
@@ -547,6 +551,11 @@ private fun ChannelsPage(c: AppContainer) {
                 listOfNotNull(
                     (if (fav) tr("Убрать из избранного", "Прыбраць з абранага", "Remove from favourites") else tr("★ В избранное", "★ У абранае", "★ Add to favourites")) to {
                         menuFor = null
+                        // In «★ Избранное» the row goes away: the focus moves to its neighbour.
+                        if (favouritesOnly && fav) {
+                            val i = rows.indexOfFirst { it.code == ch.code }
+                            anchor = (rows.getOrNull(i + 1) ?: rows.getOrNull(i - 1))?.code
+                        }
                         scope.launch { c.settings.update { if (fav) it.copy(favorites = it.favorites - ch.code) else it.copy(favorites = it.favorites + ch.code) } }
                     },
                     if (favouritesOnly) null else (if (hidden) tr("Показать", "Паказаць", "Show") else tr("Скрыть", "Схаваць", "Hide")) to {
@@ -573,8 +582,12 @@ private fun ChannelsPage(c: AppContainer) {
             Item(
                 tr("Показать", "Паказаць", "Show"),
                 if (favouritesOnly) tr("★ Избранное", "★ Абранае", "★ Favourites") else tr("Все каналы", "Усе каналы", "All channels"),
-                modifier = Modifier.padding(bottom = 12.dp),
-            ) { favouritesOnly = !favouritesOnly; anchor = null }
+                modifier = Modifier.padding(bottom = 12.dp).focusRequester(switchFocus),
+            ) {
+                favouritesOnly = !favouritesOnly
+                anchor = null
+                scope.launch { listState.scrollToItem(0) }
+            }
         }
         if (favouritesOnly && favs.isEmpty()) {
             Text(

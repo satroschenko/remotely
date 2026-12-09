@@ -32,6 +32,16 @@ class ArchiveTimeline(
         return TimelinePoint.Live
     }
 
+    /**
+     * Where going on from [targetMs] lands, as [resolve]; but a programme whose start the archive no longer keeps
+     * cannot be opened, so the next one is taken from its start.
+     */
+    fun playableFrom(targetMs: Long): TimelinePoint = when (val r = resolve(targetMs)) {
+        is TimelinePoint.InProgramme ->
+            if (r.programme.startMs >= earliestMs) r else next(r.programme)?.let { TimelinePoint.InProgramme(it, 0) } ?: TimelinePoint.Live
+        TimelinePoint.Live -> TimelinePoint.Live
+    }
+
     /** The programme after [p]; the guide's neighbours sometimes overlap by a little. */
     fun next(p: Programme): Programme? = list.firstOrNull { it.startMs > p.startMs && it.startMs >= p.endMs - OVERLAP_MS && it.startMs < nowMs }
 
