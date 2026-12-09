@@ -6,6 +6,7 @@ import app.remotely.data.api.ArchiveUnavailableException
 import app.remotely.data.api.BadCredentialsException
 import app.remotely.data.api.Channel
 import app.remotely.data.api.Programme
+import app.remotely.data.repo.ArchiveStream
 import app.remotely.data.repo.StreamSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
@@ -52,15 +53,17 @@ class FakeStreams : StreamSource {
     var n = 0
     var delayMs = 0L
     var liveDelayMs = 0L
+    /** Archive answers as a growing stream (a programme on air). */
+    var growing = false
     override suspend fun liveUrl(ch: Channel): String {
         kotlinx.coroutines.delay(liveDelayMs)
         if (failures > 0) { failures--; throw error() }
         return "live-${ch.code}-${++n}"
     }
-    override suspend fun archiveUrl(ch: Channel, p: Programme): String {
+    override suspend fun archiveUrl(ch: Channel, p: Programme): ArchiveStream {
         kotlinx.coroutines.delay(delayMs)
         if (failures > 0) { failures--; throw error() }
-        return "rec-${p.code}-${++n}"
+        return ArchiveStream("rec-${p.code}-${++n}", growing)
     }
 }
 
@@ -291,6 +294,53 @@ class PlayerControllerTest {
         freezePicture(e, 8_000)
         assertEquals(2, e.videoRestarts)
         assertEquals(1, e.opened.size)
+    }
+
+    @Test fun growingRecordingCoversTheWholeProgramme() = runTest {
+        val (c, e, s) = setup()
+        s.growing = true
+        advanceTimeBy(1_200_000) // 20 minutes into the programme
+        c.play(PlaybackTarget.Archive(ch, prog, 1_100_000))
+        runCurrent()
+        e.ready()
+        assertEquals(prog.endMs, c.coveredUntilMs)
+    }
+
+    @Test fun growingRecordingEndsOnceAtTheProgrammeEnd() = runTest {
+        val (c, e, s) = setup()
+        val events = events(c)
+        s.growing = true
+        advanceTimeBy(1_200_000)
+        c.play(PlaybackTarget.Archive(ch, prog, 1_100_000))
+        runCurrent()
+        e.ready()
+        e.progressMarker = 1
+        advanceTimeBy(1_100)
+        assertTrue(events.isEmpty())
+        // The stream goes on into the next programme; the programme is over for the viewer.
+        e.positionMs = prog.endMs - prog.startMs
+        e.progressMarker = 2
+        advanceTimeBy(1_100)
+        e.progressMarker = 3
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(PlayerEvent.RecordingEnded(PlaybackTarget.Archive(ch, prog, 1_100_000), prog.endMs - prog.startMs, prog.endMs), events.single())
+    }
+
+    @Test fun behindWindowInGrowingRecordingReopensWhereItWas() = runTest {
+        val (c, e, s) = setup()
+        s.growing = true
+        c.play(PlaybackTarget.Archive(ch, prog, 600_000))
+        runCurrent()
+        e.ready()
+        e.positionMs = 700_000
+        e.progressMarker = 1
+        advanceTimeBy(1_100)
+        e.l!!.onError(true, "behind")
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(0, e.liveSeeks)
+        assertEquals(700_000L, e.opened.last().second)
     }
 
     @Test fun behindLiveWindowJustSeeks() = runTest {

@@ -22,9 +22,15 @@ enum class ArchiveSource {
 }
 
 /** Source of fresh (single-use) stream URLs. */
+/**
+ * A programme's stream. [growing]: the channel's timeshift stream itself, for a programme on air — the player
+ * refreshes it and it goes on to the live moment without ending; otherwise a fixed manifest that ends.
+ */
+data class ArchiveStream(val url: String, val growing: Boolean = false)
+
 interface StreamSource {
     suspend fun liveUrl(ch: Channel): String
-    suspend fun archiveUrl(ch: Channel, p: Programme): String
+    suspend fun archiveUrl(ch: Channel, p: Programme): ArchiveStream
 }
 
 class PlaybackRepository(
@@ -40,12 +46,30 @@ class PlaybackRepository(
      * A past programme from [source] (see [ArchiveManifest]). The manifest is already downloaded here,
      * so the player gets it as a data: URI and does not ask the server again.
      */
-    override suspend fun archiveUrl(ch: Channel, p: Programme): String = session.withSession { s ->
+    override suspend fun archiveUrl(ch: Channel, p: Programme): ArchiveStream = session.withSession { s ->
         val toMs = minOf(p.endMs, clock.nowMs())
-        when (source) {
-            ArchiveSource.TIMESHIFT -> fromTimeshiftFirst(s, ch, p, toMs)
-            ArchiveSource.RECORDING_FIRST -> recording(s, ch, p, toMs, thenTimeshift = true)
-        }
+        val growingStream = if (source == ArchiveSource.TIMESHIFT && growing(p, clock.nowMs())) growing(s, ch, p) else null
+        growingStream ?: ArchiveStream(
+            when (source) {
+                ArchiveSource.TIMESHIFT -> fromTimeshiftFirst(s, ch, p, toMs)
+                ArchiveSource.RECORDING_FIRST -> recording(s, ch, p, toMs, thenTimeshift = true)
+            },
+        )
+    }
+
+    /**
+     * A programme on air as the channel's timeshift stream from its start, played as it comes: it grows on to
+     * the live moment, so playing behind the air never runs into the end of what was there when it was opened.
+     * Null when the answer lacks the start (then the usual way, with its second try and the recording).
+     */
+    private suspend fun growing(s: Session, ch: Channel, p: Programme): ArchiveStream? {
+        val live = try { api.liveUrl(s, ch) } catch (e: IOException) { return null }
+        val url = ArchiveManifest.timeshiftUrl(live, p.startMs) ?: return null
+        val (finalUrl, mpd) = try { api.manifest(url) } catch (e: IOException) { return null }
+        val gapMs = ArchiveManifest.startGapMs(ArchiveManifest.Window(finalUrl, mpd), p.startMs)
+        if (gapMs > START_GAP_MS) return null
+        log?.add("Отложенный просмотр «${p.title}»: идёт потоком, без обрывов")
+        return ArchiveStream(finalUrl, growing = true)
     }
 
     /**
@@ -133,6 +157,9 @@ class PlaybackRepository(
     private fun mmss(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
 
     companion object {
+        /** A programme on air whose start one timeshift answer still holds: it is played as a growing stream. */
+        fun growing(p: Programme, nowMs: Long): Boolean = p.endMs > nowMs && nowMs - p.startMs < WINDOW_STEP_MS
+
         /** A recording this much shorter than the programme counts as complete (Zala's edges are not exact). */
         const val SHORT_MS = 60_000L
         /** A timeshift window begins within some seconds of the moment asked for; later than this, the start is missing. */
