@@ -83,6 +83,7 @@ import app.remotely.BuildConfig
 import app.remotely.R
 import app.remotely.core.ZalaTime
 import app.remotely.data.api.Channel
+import app.remotely.data.repo.ChannelArranger
 import app.remotely.ui.common.wheelMovesFocus
 import app.remotely.data.api.UserPackage
 import app.remotely.data.repo.AccountRepository
@@ -461,6 +462,10 @@ private fun ChannelsPage(c: AppContainer) {
     val lists by c.channels.lists.collectAsState(null)
     val s by c.settings.settings.collectAsState(Settings())
     val order = remember { mutableStateListOf<Channel>() }
+    // «★ Избранное»: only the favourites, in their own order; moving them changes that order, not the channels'.
+    var favouritesOnly by remember { mutableStateOf(false) }
+    val favs = remember { mutableStateListOf<Channel>() }
+    val rows = if (favouritesOnly) favs else order
     val listState = rememberLazyListState()
     var moving by remember { mutableStateOf<String?>(null) }
     var menuFor by remember { mutableStateOf<Channel?>(null) }
@@ -475,21 +480,33 @@ private fun ChannelsPage(c: AppContainer) {
             order.addAll(l.manageable)
         }
     }
-    LaunchedEffect(order.isNotEmpty(), menuFor) {
-        if (order.isNotEmpty() && menuFor == null) runCatching { anchorFocus.requestFocus() }
+    LaunchedEffect(lists, s.favorites) {
+        val l = lists ?: return@LaunchedEffect
+        if (moving == null) {
+            favs.clear()
+            favs.addAll(ChannelArranger.favouritesToManage(s.favorites, l.manageable))
+        }
+    }
+    LaunchedEffect(rows.isNotEmpty(), menuFor, favouritesOnly) {
+        if (rows.isNotEmpty() && menuFor == null) runCatching { anchorFocus.requestFocus() }
     }
 
     fun finishMove() {
-        val codes = order.map { it.code }
+        val codes = rows.map { it.code }
         moving = null
-        scope.launch { c.settings.update { it.copy(order = codes) } }
+        if (favouritesOnly) {
+            // Favourites out of the subscription now keep their place at the end.
+            scope.launch { c.settings.update { it.copy(favorites = codes + it.favorites.filter { f -> f !in codes }) } }
+        } else {
+            scope.launch { c.settings.update { it.copy(order = codes) } }
+        }
     }
 
     // Digits, as on the playback screen: the number of a channel in the list. While moving, the channel moving
     // goes to that place; otherwise the selection jumps to that channel.
     var dialing by remember { mutableStateOf<String?>(null) }
     var dialJob by remember { mutableStateOf<Job?>(null) }
-    fun numbered() = order.filter { it.code !in s.hidden }
+    fun numbered() = if (favouritesOnly) rows.toList() else rows.filter { it.code !in s.hidden }
     fun dialNow() {
         val typed = dialing ?: return
         dialJob?.cancel()
@@ -497,14 +514,14 @@ private fun ChannelsPage(c: AppContainer) {
         val target = numbered().getOrNull((typed.toIntOrNull() ?: return) - 1) ?: return
         val code = moving
         if (code != null) {
-            val from = order.indexOfFirst { it.code == code }
-            val to = order.indexOfFirst { it.code == target.code }
-            if (from >= 0 && to >= 0 && from != to) order.add(to, order.removeAt(from))
+            val from = rows.indexOfFirst { it.code == code }
+            val to = rows.indexOfFirst { it.code == target.code }
+            if (from >= 0 && to >= 0 && from != to) rows.add(to, rows.removeAt(from))
         }
         val focusOn = code ?: target.code
         anchor = focusOn
         scope.launch {
-            listState.scrollToItem((order.indexOfFirst { it.code == focusOn } - 3).coerceAtLeast(0))
+            listState.scrollToItem((rows.indexOfFirst { it.code == focusOn } - 3).coerceAtLeast(0))
             withFrameNanos { }
             runCatching { anchorFocus.requestFocus() }
         }
@@ -527,12 +544,12 @@ private fun ChannelsPage(c: AppContainer) {
             val hidden = ch.code in s.hidden
             MessageDialog(
                 ch.name, null,
-                listOf(
+                listOfNotNull(
                     (if (fav) tr("Убрать из избранного", "Прыбраць з абранага", "Remove from favourites") else tr("★ В избранное", "★ У абранае", "★ Add to favourites")) to {
                         menuFor = null
                         scope.launch { c.settings.update { if (fav) it.copy(favorites = it.favorites - ch.code) else it.copy(favorites = it.favorites + ch.code) } }
                     },
-                    (if (hidden) tr("Показать", "Паказаць", "Show") else tr("Скрыть", "Схаваць", "Hide")) to {
+                    if (favouritesOnly) null else (if (hidden) tr("Показать", "Паказаць", "Show") else tr("Скрыть", "Схаваць", "Hide")) to {
                         menuFor = null
                         scope.launch { c.settings.update { if (hidden) it.copy(hidden = it.hidden - ch.code) else it.copy(hidden = it.hidden + ch.code) } }
                     },
@@ -549,11 +566,27 @@ private fun ChannelsPage(c: AppContainer) {
     }) {
         Title(tr("Каналы", "Каналы", "Channels"))
         Text(
-            if (moving != null) tr("Перемещение: ▲ ▼ или номер места цифрами — двигать канал, OK или Назад — готово", "Перамяшчэнне: ▲ ▼ або нумар месца лічбамі — рухаць канал, OK або Назад — гатова", "Moving: ▲ ▼ or the place number in digits — move the channel, OK or Back — done") else tr("OK на канале — избранное, скрыть, переместить. Цифры — перейти к каналу по номеру", "OK на канале — абранае, схаваць, перамясціць. Лічбы — перайсці да канала па нумары", "OK on a channel — favourite, hide, move. Digits — go to a channel by its number"),
+            if (moving != null) tr("Перемещение: ▲ ▼ или номер места цифрами — двигать канал, OK или Назад — готово", "Перамяшчэнне: ▲ ▼ або нумар месца лічбамі — рухаць канал, OK або Назад — гатова", "Moving: ▲ ▼ or the place number in digits — move the channel, OK or Back — done") else if (favouritesOnly) tr("OK на канале — убрать из избранного, переместить. Порядок здесь — порядок списка «★ Избранное»", "OK на канале — прыбраць з абранага, перамясціць. Парадак тут — парадак спіса «★ Абранае»", "OK on a channel — remove from favourites, move. The order here is the order of the «★ Favourites» list") else tr("OK на канале — избранное, скрыть, переместить. Цифры — перейти к каналу по номеру", "OK на канале — абранае, схаваць, перамясціць. Лічбы — перайсці да канала па нумары", "OK on a channel — favourite, hide, move. Digits — go to a channel by its number"),
             fontSize = 18.sp, color = if (moving != null) Palette.Focus else Palette.TextDim, modifier = Modifier.padding(bottom = 12.dp),
         )
+        if (moving == null) {
+            Item(
+                tr("Показать", "Паказаць", "Show"),
+                if (favouritesOnly) tr("★ Избранное", "★ Абранае", "★ Favourites") else tr("Все каналы", "Усе каналы", "All channels"),
+                modifier = Modifier.padding(bottom = 12.dp),
+            ) { favouritesOnly = !favouritesOnly; anchor = null }
+        }
+        if (favouritesOnly && favs.isEmpty()) {
+            Text(
+                tr("Избранных каналов пока нет. Отметьте их звездой в «Все каналы» или удержанием OK в списке каналов",
+                    "Абраных каналаў пакуль няма. Адзначце іх зоркай у «Усе каналы» або ўтрыманнем OK у спісе каналаў",
+                    "No favourites yet. Star them in «All channels» or hold OK in the channel list"),
+                fontSize = 18.sp, color = Palette.TextDim,
+            )
+        }
         // Same numbering as the playback list: position among visible channels, updated live while moving.
-        val numbers = order.filter { it.code !in s.hidden }.withIndex().associate { it.value.code to it.index + 1 }
+        // Favourites: their place among the favourites.
+        val numbers = (if (favouritesOnly) rows.toList() else rows.filter { it.code !in s.hidden }).withIndex().associate { it.value.code to it.index + 1 }
         LazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -565,14 +598,14 @@ private fun ChannelsPage(c: AppContainer) {
                 }
                 val code = moving ?: return@onPreviewKeyEvent false
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent ev.key == Key.DirectionUp || ev.key == Key.DirectionDown
-                val i = order.indexOfFirst { it.code == code }
+                val i = rows.indexOfFirst { it.code == code }
                 val to = when (ev.key) {
                     Key.DirectionUp -> i - 1
                     Key.DirectionDown -> i + 1
                     else -> return@onPreviewKeyEvent false
                 }
-                if (i >= 0 && to in order.indices) {
-                    order.add(to, order.removeAt(i))
+                if (i >= 0 && to in rows.indices) {
+                    rows.add(to, rows.removeAt(i))
                     // Moving a row does not scroll by itself: keep it on screen.
                     val visible = listState.layoutInfo.visibleItemsInfo
                     if (visible.isNotEmpty() && (to <= visible.first().index || to >= visible.last().index)) {
@@ -582,11 +615,11 @@ private fun ChannelsPage(c: AppContainer) {
                 true
             },
         ) {
-            itemsIndexed(order, key = { _, ch -> ch.code }) { i, ch ->
+            itemsIndexed(rows, key = { _, ch -> ch.code }) { i, ch ->
                 val hidden = ch.code in s.hidden
                 val fav = ch.code in s.favorites
                 val tags = listOfNotNull("★".takeIf { fav }, tr("скрыт", "схаваны", "hidden").takeIf { hidden }, ("↕ " + tr("двигается", "рухаецца", "moving")).takeIf { moving == ch.code }).joinToString("  ")
-                val isAnchor = ch.code == anchor || (anchor == null && i == 0)
+                val isAnchor = ch.code == anchor || ((anchor == null || rows.none { it.code == anchor }) && i == 0)
                 Item(
                     "${numbers[ch.code]?.let { "$it. " } ?: ""}${ch.name}", tags,
                     modifier = if (isAnchor) Modifier.focusRequester(anchorFocus) else Modifier,

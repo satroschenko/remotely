@@ -44,7 +44,7 @@ data class ChannelGroup(val code: String, val name: String, val channels: List<C
 data class ChannelLists(
     /** Subscribed, not hidden, in user order. */
     val all: List<Channel>,
-    /** Favorites in the order they were added. */
+    /** Favorites in their own order (Settings → Channels → ★ Избранное), visible ones only. */
     val favorites: List<Channel>,
     /** Everything subscribed incl. hidden (settings screen). */
     val manageable: List<Channel>,
@@ -75,6 +75,19 @@ object ChannelNow {
 object ChannelArranger {
     /** What the portal answered ([fresh], null = the request failed); a failure or an empty answer keeps what was known. */
     fun subscription(fresh: Set<Int>?, previous: Set<Int>): Set<Int> = fresh?.takeIf { it.isNotEmpty() } ?: previous
+
+    /** Favourites in their own order for Settings → Channels: hidden ones too, channels out of the subscription not. */
+    fun favouritesToManage(favorites: List<String>, manageable: List<Channel>): List<Channel> {
+        val byCode = manageable.associateBy { it.code }
+        return favorites.mapNotNull { byCode[it] }
+    }
+
+    /** [codes] with [code] taken out and put at [to]; unchanged when either is not there. */
+    fun move(codes: List<String>, code: String, to: Int): List<String> {
+        val from = codes.indexOf(code)
+        if (from < 0 || to !in codes.indices || from == to) return codes
+        return codes.toMutableList().apply { add(to, removeAt(from)) }
+    }
 
     fun arrange(snapshot: ChannelSnapshot, s: Settings): ChannelLists {
         val subscribed = snapshot.channels.filter { snapshot.subscribed.isEmpty() || it.number in snapshot.subscribed }

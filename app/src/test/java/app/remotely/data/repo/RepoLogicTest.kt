@@ -118,4 +118,23 @@ class RepoLogicTest {
         assertEquals(listOf("p15 21:30:00", "p15 22:30:00", "p15 23:30:00", "p16 00:30:00"), up.map { it.code })
         assertEquals(2, EpgLogic.upcoming(today + tomorrow, now, limit = 2).size)
     }
+
+    @Test fun favouritesKeepTheirOwnOrder() {
+        val l = ChannelArranger.arrange(snap, Settings(order = listOf("a", "b", "c"), favorites = listOf("c", "a"), hidden = setOf("b")))
+        assertEquals(listOf("c", "a"), l.favorites.map { it.code })
+        val hiddenFav = ChannelArranger.arrange(snap, Settings(favorites = listOf("b", "a"), hidden = setOf("b")))
+        assertEquals(listOf("a"), hiddenFav.favorites.map { it.code })
+    }
+
+    @Test fun favouritesToManageIncludeHiddenButNotUnsubscribed() {
+        val l = ChannelArranger.arrange(snap, Settings(favorites = listOf("x", "b", "c"), hidden = setOf("b")))
+        assertEquals(listOf("b", "c"), ChannelArranger.favouritesToManage(listOf("x", "b", "c"), l.manageable).map { it.code })
+    }
+
+    @Test fun moveSetsAChannelToANewPlace() {
+        assertEquals(listOf("b", "c", "a"), ChannelArranger.move(listOf("a", "b", "c"), "a", 2))
+        assertEquals(listOf("c", "a", "b"), ChannelArranger.move(listOf("a", "b", "c"), "c", 0))
+        assertEquals(listOf("a", "b", "c"), ChannelArranger.move(listOf("a", "b", "c"), "z", 0))
+        assertEquals(listOf("a", "b", "c"), ChannelArranger.move(listOf("a", "b", "c"), "a", 5))
+    }
 }
