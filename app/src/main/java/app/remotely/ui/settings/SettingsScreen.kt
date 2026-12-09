@@ -758,6 +758,9 @@ private fun helpSections() = listOf(
         "▶" to tr("программа передач", "праграма перадач", "TV guide"),
         tr("Назад", "Назад", "Back") to tr("список каналов, ещё раз — меню", "спіс каналаў, яшчэ раз — меню", "channel list, again — menu"),
         tr("Цифры", "Лічбы", "Digits") to tr("набрать номер канала, как в списке", "набраць нумар канала, як у спісе", "dial a channel number as in the list"),
+        tr("Удерживать OK", "Утрымліваць OK", "Hold OK") to tr("пауза; на паузе ◀ — назад на 30 секунд (ещё раз — ещё на 30), OK — смотреть дальше", "паўза; на паўзе ◀ — назад на 30 секунд (яшчэ раз — яшчэ на 30), OK — глядзець далей", "pause; when paused ◀ goes back 30 seconds (again — 30 more), OK goes on"),
+        tr("Назад после паузы", "Назад пасля паўзы", "Back after a pause") to tr("сразу в прямой эфир", "адразу ў прамы эфір", "straight back to live TV"),
+        tr("Кнопки ⏯ и ⏪", "Кнопкі ⏯ і ⏪", "⏯ and ⏪ keys") to tr("пауза и назад на 30 секунд, если такие есть на пульте", "паўза і назад на 30 секунд, калі такія ёсць на пульце", "pause and back 30 seconds, if the remote has them"),
     )),
     HelpSection(
         tr("Цвет жанров (Настройки → Изображение)", "Колер жанраў (Налады → Выява)", "Genre colours (Settings → Picture)"),
@@ -778,6 +781,7 @@ private fun helpSections() = listOf(
         tr("Удерживать OK", "Утрымліваць OK", "Hold OK") to tr("добавить в избранное или убрать", "дадаць у абранае або прыбраць", "add to favourites or remove"),
         "◀" to tr("меню: все каналы, избранное, категории, настройки", "меню: усе каналы, абранае, катэгорыі, налады", "menu: all channels, favourites, categories, settings"),
         tr("Выход", "Выхад", "Exit") to tr("Меню → «Выход»", "Меню → «Выхад»", "Menu → «Exit»"),
+        tr("Порядок избранного", "Парадак абранага", "Favourites order") to tr("Настройки → Каналы → «Показать: ★ Избранное» → OK на канале → «Переместить»", "Налады → Каналы → «Паказаць: ★ Абранае» → OK на канале → «Перамясціць»", "Settings → Channels → «Show: ★ Favourites» → OK on a channel → «Move»"),
     )),
     HelpSection(tr("Архив", "Архіў", "Archive"), listOf(
         tr("Как открыть", "Як адкрыць", "How to open") to tr("▶ на канале, выбрать прошедшую передачу с пометкой «Архив», OK", "▶ на канале, выбраць мінулую перадачу з пазнакай «Архіў», OK", "▶ on a channel, pick a past programme marked «Archive», OK"),
@@ -785,7 +789,7 @@ private fun helpSections() = listOf(
         "◀ ▶" to tr("перемотка на 10 секунд (удерживать — быстрее, до 5 минут)", "перамотка на 10 секунд (утрымліваць — хутчэй, да 5 хвілін)", "seek 10 seconds (hold — faster, up to 5 minutes)"),
         "▲ ▼" to tr("следующая / предыдущая передача", "наступная / папярэдняя перадача", "next / previous programme"),
         tr("На паузе ▲ / ▼", "На паўзе ▲ / ▼", "Paused ▲ / ▼") to tr("включить или выключить субтитры / сменить звук", "уключыць або выключыць субтытры / змяніць гук", "subtitles on or off / change the sound"),
-        tr("Назад", "Назад", "Back") to tr("вернуться в прямой эфир", "вярнуцца ў прамы эфір", "back to live TV"),
+        tr("Назад", "Назад", "Back") to tr("вернуться в прямой эфир; если пришли паузой из эфира — сразу, без вопроса", "вярнуцца ў прамы эфір; калі прыйшлі паўзай з эфіру — адразу, без пытання", "back to live TV; straight away if you got here by a pause on air"),
     )),
     HelpSection(tr("Телефон и планшет", "Тэлефон і планшэт", "Phone and tablet"), listOf(
         tr("Касание видео", "Дотык да відэа", "Tap the video") to tr("как OK", "як OK", "like OK"),
