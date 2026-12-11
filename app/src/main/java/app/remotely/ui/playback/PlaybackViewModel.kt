@@ -344,6 +344,7 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         if (_ui.value.archive != null) { togglePause(); return }
         val ch = _ui.value.current ?: return
         // Not standing any more (the stream was reopened, say after the app came back): this press pauses again.
+        resumeJob?.cancel()
         if (livePause.pausedAtMs == null || !player.state.value.paused) {
             livePause.pause(c.clock.nowMs(), player.livePictureMs, player.positionMs)
             _ui.update { it.copy(liveRewindMs = 0) }
@@ -358,8 +359,8 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
     fun liveHoldOk() = togglePlayPause()
 
     /**
-     * ◀ on pause on air: [LIVE_REWIND_STEP_MS] further back. ⏪ while playing pauses and jumps back at once.
-     * Held, a step at most every [ZAP_REPEAT_MS].
+     * ◀ on pause on air: [LIVE_REWIND_STEP_MS] further back, and once the presses stop it goes on from there.
+     * ⏪ while playing pauses and jumps back at once. Held, a step at most every [ZAP_REPEAT_MS].
      */
     fun liveRewind(isRepeat: Boolean = false) {
         val ch = _ui.value.current ?: return
@@ -384,18 +385,15 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     /**
-     * On pause the picture follows ◀: inside the live stream's window it moves at once; further back the archive
-     * is opened standing on that frame once the presses stop, and from there it is the archive on pause.
+     * On pause the picture follows ◀: inside the live stream's window it moves at once. Once the presses stop
+     * it goes on by itself from there, live or through the archive, with no OK to press.
      */
     private fun showRewoundFrame(ch: Channel) {
         resumeJob?.cancel()
-        when (val r = livePause.preview(c.clock.nowMs())) {
-            is LiveResume.InLive -> player.seekTo(r.positionMs)
-            is LiveResume.FromArchive -> resumeJob = viewModelScope.launch {
-                delay(REWIND_SETTLE_MS)
-                openArchiveAt(ch, r.wallMs, paused = true)
-            }
-            else -> Unit
+        (livePause.preview(c.clock.nowMs()) as? LiveResume.InLive)?.let { player.seekTo(it.positionMs) }
+        resumeJob = viewModelScope.launch {
+            delay(REWIND_SETTLE_MS)
+            goOnAfterPause(ch, livePause.resume(c.clock.nowMs(), hasArchive = true))
         }
     }
 
@@ -407,19 +405,19 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
             LiveResume.Live -> switchTo(ch)
             is LiveResume.FromArchive -> {
                 resumeJob?.cancel()
-                resumeJob = viewModelScope.launch { openArchiveAt(ch, how.wallMs, paused = false) }
+                resumeJob = viewModelScope.launch { openArchiveAt(ch, how.wallMs) }
             }
         }
     }
 
-    /** The archive from [at], wall clock of the picture; [paused]: standing on that frame. */
-    private suspend fun openArchiveAt(ch: Channel, at: Long, paused: Boolean) {
+    /** The archive from [at], wall clock of the picture. */
+    private suspend fun openArchiveAt(ch: Channel, at: Long) {
         // The guide around the moment; a network blip gets one more try before giving up on it.
         val guide = runCatching { c.epg.around(ch.code, at) }.getOrNull()
             ?: run { delay(1_000); runCatching { c.epg.around(ch.code, at) }.getOrNull() }
         val tl = ArchiveTimeline(guide.orEmpty(), c.clock.nowMs(), c.epg.depthFor(ch))
         when (val r = tl.playableFrom(at)) {
-            is TimelinePoint.InProgramme -> playArchive(ch, r.programme, r.offsetMs, continued = true, fromLive = true, startPaused = paused)
+            is TimelinePoint.InProgramme -> playArchive(ch, r.programme, r.offsetMs, continued = true, fromLive = true)
             TimelinePoint.Live -> {
                 toast(tr("Этого места нет в архиве — прямой эфир", "Гэтага месца няма ў архіве — прамы эфір", "This moment is not in the archive — live TV"))
                 switchTo(ch)
@@ -693,7 +691,7 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
      */
     private var archiveFromLive = false
 
-    fun playArchive(ch: Channel, p: Programme, offsetMs: Long, continued: Boolean = false, fromLive: Boolean = false, startPaused: Boolean = false) {
+    fun playArchive(ch: Channel, p: Programme, offsetMs: Long, continued: Boolean = false, fromLive: Boolean = false) {
         resetLivePause()
         continuedRecording = continued
         archiveFromLive = fromLive || (continued && archiveFromLive && _ui.value.archive != null)
@@ -701,8 +699,8 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         previewJob?.cancel()
         seek.cancel()
         _ui.update { it.copy(overlay = Overlay.NONE, epg = null, current = ch, bannerVisible = false, archive = ArchiveUi(p, positionMs = offsetMs)) }
-        player.play(PlaybackTarget.Archive(ch, p, offsetMs), paused = startPaused)
-        showControls(autoHide = !startPaused)
+        player.play(PlaybackTarget.Archive(ch, p, offsetMs))
+        showControls()
         viewModelScope.launch { timeline = runCatching { c.epg.around(ch.code, p.startMs) }.getOrDefault(listOf(p)) }
         ensureArchiveTicker()
     }
@@ -795,7 +793,10 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
                     playArchive(ch, r.programme, r.offsetMs, continued = true)
                 } else if (r.programme.code == a.programme.code && r.programme.startMs == a.programme.startMs) {
                     player.seekTo(r.offsetMs)
+                    // A seek on pause goes on from the new place: looking for a moment needs no OK after every jump.
+                    player.setPaused(false)
                     _ui.update { it.copy(archive = a.copy(seekTargetMs = null, seekDeltaMs = 0, positionMs = r.offsetMs)) }
+                    showControls()
                 } else {
                     playArchive(ch, r.programme, r.offsetMs, continued = true)
                 }
@@ -922,8 +923,8 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         const val LIVE_RESUME_FROM_BUFFER_MS = 30_000L
         /** ◀ on pause on air goes back this far a press. */
         const val LIVE_REWIND_STEP_MS = 30_000L
-        /** ◀ on pause past the live window: the archive opens on the frame once the presses stop this long. */
-        const val REWIND_SETTLE_MS = 700L
+        /** ◀ on pause: live TV goes on from the new place once the presses stop this long. */
+        const val REWIND_SETTLE_MS = 1_000L
         /** A moment this far inside the live stream's window is still played from it; nearer its start, from the archive. */
         const val LIVE_WINDOW_MARGIN_MS = 10_000L
         const val DETAILED_BANNER_MS = 10_000L
