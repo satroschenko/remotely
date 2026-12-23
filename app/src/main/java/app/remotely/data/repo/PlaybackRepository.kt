@@ -15,7 +15,11 @@ import java.io.IOException
 
 /** Where past programmes are played from; switched here in code, not in the settings. */
 enum class ArchiveSource {
-    /** Zala's recording of the programme; the timeshift stream only when the recording is cut short or missing. */
+    /**
+     * Zala's recording of the programme; the timeshift stream only when the recording is cut short or missing.
+     * The timeshift stream repeats some 6 s of sound at one-minute borders (ОНТ, checked 23.12.2026: up to eight times
+     * in seven minutes, in other places on other servers); the recording of the same programme has no repeats.
+     */
     RECORDING_FIRST,
     /** The channel's timeshift stream («отложенный просмотр»), as the official client plays it; the recording only when that fails. */
     TIMESHIFT,
@@ -48,11 +52,11 @@ class PlaybackRepository(
      */
     override suspend fun archiveUrl(ch: Channel, p: Programme): ArchiveStream = session.withSession { s ->
         val toMs = minOf(p.endMs, clock.nowMs())
-        val growingStream = if (source == ArchiveSource.TIMESHIFT && growing(p, clock.nowMs())) growing(s, ch, p) else null
+        val growingStream = if (growing(p, clock.nowMs())) growing(s, ch, p) else null
         growingStream ?: ArchiveStream(
             when (source) {
                 ArchiveSource.TIMESHIFT -> fromTimeshiftFirst(s, ch, p, toMs)
-                ArchiveSource.RECORDING_FIRST -> recording(s, ch, p, toMs, thenTimeshift = true)
+                ArchiveSource.RECORDING_FIRST -> recordingFirst(s, ch, p, toMs)
             },
         )
     }
@@ -80,7 +84,7 @@ class PlaybackRepository(
      */
     private suspend fun fromTimeshiftFirst(s: Session, ch: Channel, p: Programme, toMs: Long): String {
         var shifted = timeshift(s, ch, p.startMs, toMs)
-            ?: return recording(s, ch, p, toMs, thenTimeshift = false).also { log?.add("Отложенный просмотр не ответил — беру запись «${p.title}»") }
+            ?: return recording(s, ch, p).also { log?.add("Отложенный просмотр не ответил — беру запись «${p.title}»") }
         if (shifted.gapMs <= START_GAP_MS) return ArchiveManifest.dataUri(shifted.mpd)
 
         log?.add("Отложенный просмотр без начала: нет первых ${mmss(shifted.gapMs)} — пробую ещё раз и запись")
@@ -107,24 +111,37 @@ class PlaybackRepository(
         null
     }
 
-    /** The recording when its manifest covers the programme; otherwise, with [thenTimeshift], the timeshift stream. */
-    private suspend fun recording(s: Session, ch: Channel, p: Programme, toMs: Long, thenTimeshift: Boolean): String {
+    /**
+     * The recording when it is whole. A short one is asked for once more, as another server may have all of it;
+     * then whichever has more of the programme, the timeshift stream or the longest recording.
+     */
+    private suspend fun recordingFirst(s: Session, ch: Channel, p: Programme, toMs: Long): String {
         val wantMs = toMs - p.startMs
-        val tvodUrl = api.archiveUrl(s, ch, p.code)
-        val tvod = try { api.manifest(tvodUrl) } catch (e: IOException) { null }
-        val tvodMs = tvod?.let { ArchiveManifest.durationMs(it.second) } ?: 0L
-        val recording = tvod?.let { (url, mpd) -> ArchiveManifest.withBase(mpd, url) }
-        if (recording != null && (tvodMs >= wantMs - SHORT_MS || !thenTimeshift)) return ArchiveManifest.dataUri(recording)
-        if (!thenTimeshift) return tvodUrl
-
-        log?.add("Запись «${p.title}» неполная (${tvodMs / 60_000} из ${wantMs / 60_000} мин) — беру из отложенного просмотра")
-        val shifted = timeshift(s, ch, p.startMs, toMs)?.mpd
-        val shiftedMs = shifted?.let { ArchiveManifest.durationMs(it) } ?: 0L
-        return when {
-            shifted != null && shiftedMs > tvodMs -> ArchiveManifest.dataUri(shifted)
-            recording != null -> ArchiveManifest.dataUri(recording)
-            else -> tvodUrl
+        var best = tvod(s, ch, p)
+        if (best != null && best.second < wantMs - SHORT_MS) {
+            tvod(s, ch, p)?.let { again -> if (again.second > best.second) best = again }
         }
+        val recordedMs = best?.second ?: 0L
+        best?.let { (mpd, ms) ->
+            if (ms < wantMs - SHORT_MS) return@let
+            log?.add("Беру запись «${p.title}»: ${mmss(ms)} из ${mmss(wantMs)}")
+            return ArchiveManifest.dataUri(mpd)
+        }
+
+        log?.add("Запись «${p.title}» неполная (${mmss(recordedMs)} из ${mmss(wantMs)}) — беру отложенный просмотр")
+        var shifted = timeshift(s, ch, p.startMs, toMs)
+        if (shifted != null && shifted.gapMs > START_GAP_MS) {
+            timeshift(s, ch, p.startMs, toMs)?.let { again -> if (again.gapMs < shifted.gapMs) shifted = again }
+        }
+        shifted?.let { if (it.gotMs > recordedMs) return ArchiveManifest.dataUri(it.mpd) }
+        return best?.let { ArchiveManifest.dataUri(it.first) } ?: recording(s, ch, p)
+    }
+
+    /** The recording as it is; the portal's refusal goes to the caller. */
+    private suspend fun recording(s: Session, ch: Channel, p: Programme): String {
+        val url = api.archiveUrl(s, ch, p.code)
+        val tvod = try { api.manifest(url) } catch (e: IOException) { return url }
+        return ArchiveManifest.withBase(tvod.second, tvod.first)?.let(ArchiveManifest::dataUri) ?: url
     }
 
     /**
@@ -148,11 +165,11 @@ class PlaybackRepository(
         // so a missing start is taken off it.
         val gotMs = ((mpd?.let { ArchiveManifest.durationMs(it) } ?: 0L) - gapMs).coerceAtLeast(0)
         log?.add("Отложенный просмотр: окон ${windows.size} из $count, ${mmss(gotMs)} из ${mmss(toMs - fromMs)}")
-        mpd?.let { Shifted(it, gapMs) }
+        mpd?.let { Shifted(it, gapMs, gotMs) }
     }
 
-    /** A programme from the timeshift stream; [gapMs]: how much of its start the server did not give. */
-    private class Shifted(val mpd: String, val gapMs: Long)
+    /** A programme from the timeshift stream; [gapMs]: how much of its start the server did not give, [gotMs]: how much it did. */
+    private class Shifted(val mpd: String, val gapMs: Long, val gotMs: Long)
 
     private fun mmss(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
 
@@ -167,7 +184,7 @@ class PlaybackRepository(
         /** A timeshift answer covers about 100 minutes; asking every 95 leaves an overlap. Six are ten hours. */
         const val WINDOW_STEP_MS = 95 * 60_000L
         const val MAX_WINDOWS = 6
-        /** Released with TIMESHIFT; RECORDING_FIRST opens a little faster where Zala's recordings are whole. */
-        val ARCHIVE_SOURCE = ArchiveSource.TIMESHIFT
+        /** TIMESHIFT up to 1.38: whole programmes, but with repeated sound. */
+        val ARCHIVE_SOURCE = ArchiveSource.RECORDING_FIRST
     }
 }
