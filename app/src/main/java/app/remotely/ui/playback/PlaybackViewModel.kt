@@ -1,6 +1,7 @@
 package app.remotely.ui.playback
 
 import app.remotely.core.tr
+import app.remotely.data.store.ListMode
 
 import app.remotely.data.api.OperatorMessage
 import androidx.lifecycle.ViewModel
@@ -44,7 +45,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class Overlay { NONE, LIST, MENU, EPG }
-enum class ListMode { FAVORITES, ALL, GROUP }
 
 sealed interface Dialog {
     data class Favorite(val channel: Channel, val isFavorite: Boolean) : Dialog
@@ -137,6 +137,10 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch {
             c.channels.loadCached()
             loadChannels()
+        }
+        viewModelScope.launch {
+            val s = c.settings.settings.first()
+            _ui.update { if (it.mode == null) it.copy(mode = s.listMode, group = s.listGroup) else it }
         }
         viewModelScope.launch {
             val l = lists.first { it.all.isNotEmpty() }
@@ -598,12 +602,14 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    fun selectMode(m: ListMode) {
-        _ui.update { it.copy(mode = m, group = null, overlay = Overlay.LIST, groupsOpen = false) }
-    }
+    fun selectMode(m: ListMode) = showList(m, null)
 
-    fun selectGroup(code: String) {
-        _ui.update { it.copy(mode = ListMode.GROUP, group = code, overlay = Overlay.LIST, groupsOpen = false) }
+    fun selectGroup(code: String) = showList(ListMode.GROUP, code)
+
+    /** The choice is kept for the next start too. */
+    private fun showList(m: ListMode, group: String?) {
+        _ui.update { it.copy(mode = m, group = group, overlay = Overlay.LIST, groupsOpen = false) }
+        viewModelScope.launch { c.settings.update { it.copy(listMode = m, listGroup = group) } }
     }
 
     fun askFavorite(ch: Channel) {

@@ -28,6 +28,10 @@ data class Settings(
     /** Custom order of channel codes; channels not listed follow by number. */
     val order: List<String> = emptyList(),
     val lastChannel: String? = null,
+    /** The channel list chosen last; null until one is: then favourites, if there are any. */
+    val listMode: ListMode? = null,
+    /** Category code while [listMode] is [ListMode.GROUP]. */
+    val listGroup: String? = null,
     val fontSize: FontSize = FontSize.LARGE,
     val quality: Quality = Quality.AUTO,
     val autostart: Boolean = false,
@@ -53,6 +57,9 @@ data class Settings(
     /** Interface language; also what the portal is asked for (categories, some programmes). */
     val language: app.remotely.core.AppLanguage = app.remotely.core.AppLanguage.RU,
 )
+
+/** Which channels the list shows. */
+enum class ListMode { FAVORITES, ALL, GROUP }
 
 interface SettingsSource {
     val settings: Flow<Settings>

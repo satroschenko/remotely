@@ -3,6 +3,7 @@ package app.remotely.ui.playback
 import app.remotely.core.Lang
 import app.remotely.core.tr
 import app.remotely.data.repo.GenreNames
+import app.remotely.data.store.ListMode
 
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.wrapContentWidth

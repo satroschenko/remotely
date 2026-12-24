@@ -22,11 +22,12 @@ class SettingsStoreTest {
         val store = SettingsStore(ds)
         assertEquals(Settings(), store.settings.first())
         store.update { it.copy(favorites = listOf("a", "b"), fontSize = FontSize.XLARGE, autostart = true) }
-        store.update { it.copy(lastChannel = "a") }
+        store.update { it.copy(lastChannel = "a", listMode = ListMode.GROUP, listGroup = "08") }
         val s = store.settings.first()
         assertEquals(listOf("a", "b"), s.favorites)
         assertEquals(FontSize.XLARGE, s.fontSize)
         assertEquals("a", s.lastChannel)
+        assertEquals(ListMode.GROUP to "08", s.listMode to s.listGroup)
         scope.cancel()
     }
 
