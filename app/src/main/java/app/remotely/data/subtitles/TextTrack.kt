@@ -11,6 +11,9 @@ data class TextSegment(val startMs: Long, val endMs: Long, val url: String)
 
 /** The subtitle track of a DASH manifest. [zeroMs]: the broadcast moment its cues are counted from. */
 class TextTrack private constructor(val zeroMs: Long, private val segments: List<TextSegment>) {
+    val startMs: Long get() = segments.firstOrNull()?.startMs ?: zeroMs
+    val endMs: Long get() = segments.lastOrNull()?.endMs ?: zeroMs
+
     fun segmentAt(ms: Long): TextSegment? = segments.firstOrNull { ms >= it.startMs && ms < it.endMs }
 
     companion object {

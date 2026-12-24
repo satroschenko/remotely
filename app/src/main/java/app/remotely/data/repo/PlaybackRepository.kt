@@ -52,23 +52,11 @@ class PlaybackRepository(
         }
     }
 
-    /**
-     * Some servers lack a stretch of the broadcast, and the programme its start: then it is asked for again, as
-     * another server may answer. Null when there is no answer.
-     */
-    private suspend fun timeshift(ch: Channel, p: Programme): StreamLink.Archive? {
-        var best: StreamLink.Archive? = null
-        repeat(OPEN_TRIES) {
-            val next = openTimeshift(ch, p) ?: return@repeat
-            if (next.archive.missingStartMs <= START_GAP_MS) return next
-            best = listOfNotNull(best, next).minBy { it.archive.missingStartMs }
-        }
-        return best
-    }
-
-    private suspend fun openTimeshift(ch: Channel, p: Programme): StreamLink.Archive? = try {
+    /** Null when there is no answer. */
+    private suspend fun timeshift(ch: Channel, p: Programme): StreamLink.Archive? = try {
         val archive = HlsArchive.open(p.startMs, p.endMs, clock, api::text) { timeshiftAddress(ch) }
-        log?.add("Архив «${p.title}»: ${mmss(archive.heldMs)} из ${mmss(minOf(p.endMs, clock.nowMs()) - p.startMs)}")
+        log?.add("Архив «${p.title}»: ${mmss(archive.heldMs)} из ${mmss(minOf(p.endMs, clock.nowMs()) - p.startMs)}" +
+            if (archive.rejectedAnswers > 0) ", ответов с потерями: ${archive.rejectedAnswers}" else "")
         StreamLink.Archive(archive, ArchiveSubtitles({ timeshiftAddress(ch) }, clock, api::text, api::bytes))
     } catch (e: IOException) {
         log?.add("Отложенный просмотр: ${e.javaClass.simpleName} ${e.message?.take(60)}")
@@ -83,10 +71,4 @@ class PlaybackRepository(
     private suspend fun recording(s: Session, ch: Channel, p: Programme) = StreamLink.Dash(api.archiveUrl(s, ch, p.code))
 
     private fun mmss(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
-
-    private companion object {
-        /** A timeshift begins within some seconds of the moment asked for; later than this, the start is missing. */
-        const val START_GAP_MS = 30_000L
-        const val OPEN_TRIES = 3
-    }
 }

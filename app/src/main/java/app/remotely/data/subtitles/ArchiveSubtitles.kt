@@ -3,6 +3,7 @@ package app.remotely.data.subtitles
 import app.remotely.core.Clock
 import app.remotely.data.archive.TextLoader
 import app.remotely.data.archive.TimeshiftAddress
+import app.remotely.data.archive.TimeshiftRules
 
 /**
  * Subtitles of the channel's timeshift. Zala's HLS, which the archive plays, carries none, and its DASH of the same
@@ -43,13 +44,23 @@ class ArchiveSubtitles(
     /** One manifest holds about 100 minutes; a moment outside it takes another. */
     private suspend fun trackAt(ms: Long): TextTrack? {
         track?.let { if (it.segmentAt(ms) != null) return it }
-        val (url, mpd) = texts.load(address().dashFrom(TimeshiftAddress.reaching(ms - LEAD_MS, clock.nowMs())))
-        return TextTrack.of(mpd, url).also { track = it }
+        return ask(ms).also { track = it }
+    }
+
+    /** A server that has lost a part of the broadcast has the wrong text under its dates: another is tried. */
+    private suspend fun ask(ms: Long): TextTrack? {
+        val asked = TimeshiftRules.askFor(ms, clock.nowMs())
+        var last: TextTrack? = null
+        repeat(TimeshiftRules.TRIES) {
+            val (url, mpd) = texts.load(address().dashFrom(asked))
+            val track = TextTrack.of(mpd, url) ?: return null
+            if (TimeshiftRules.isWhole(asked, track.startMs, track.endMs, clock.nowMs())) return track
+            last = track
+        }
+        return last
     }
 
     private companion object {
-        /** An answer may begin some seconds later than asked. */
-        const val LEAD_MS = 30_000L
         const val SILENCE_MS = 10_000L
     }
 }

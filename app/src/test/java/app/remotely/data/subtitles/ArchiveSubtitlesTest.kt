@@ -40,7 +40,7 @@ class ArchiveSubtitlesTest {
     private val pieces = mutableListOf<String>()
     private fun subtitles(text: Boolean = true) = ArchiveSubtitles(
         { TimeshiftAddress.of("https://itv1:6430/ch/manifest.mpd?d=live_hls.zte.com")!! },
-        Clock { moment + 3_600_000 },
+        Clock { moment + 60_000 },
         { url -> manifests++; url to mpd(text) },
         { url -> pieces += url; segment },
     )
@@ -78,6 +78,18 @@ class ArchiveSubtitlesTest {
         assertEquals(1, manifests)
     }
 
+    @Test fun aServerThatLostAPartOfTheBroadcastIsNotRead() = runTest {
+        var asked = 0
+        val s = ArchiveSubtitles(
+            { TimeshiftAddress.of("https://itv${asked++}/ch/manifest.mpd?d=live_hls.zte.com")!! },
+            Clock { moment + 110_000 },
+            { url -> url to if ("itv0" in url) mpd().replace("r=\"2\"", "r=\"0\"") else mpd() },
+            { url -> pieces += url; segment },
+        )
+        s.textAt(moment + 500)
+        assertTrue(pieces.single().startsWith("https://itv1/"))
+    }
+
     @Test fun channelWithoutSubtitlesHasNone() = runTest { assertFalse(subtitles(text = false).exist(moment)) }
 
     @Test fun followerShowsThemWhenOnAndClearsWhenOff() = runTest {
@@ -103,7 +115,7 @@ class ArchiveSubtitlesTest {
         var down = true
         var text = ""
         val s = ArchiveSubtitles({ TimeshiftAddress.of("https://itv1/ch/manifest.mpd?d=live_hls.zte.com")!! },
-        Clock { moment + 3_600_000 },
+        Clock { moment + 60_000 },
             { url -> if (down) throw IOException("net"); url to mpd() }, { segment })
         SubtitleFollower(backgroundScope, { moment + 500 }, {}, { text = it }).apply { enabled = true; follow(s) }
         advanceTimeBy(3_000)

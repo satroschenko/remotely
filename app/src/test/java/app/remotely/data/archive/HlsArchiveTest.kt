@@ -19,7 +19,7 @@ private class FakeTimeshift(var nowMs: Long) : TextLoader {
     var late = 12_000L
     /** How much one answer holds: 100 minutes, on some channels 90. */
     var holds = 6_000_000L
-    /** Each address leads to the next group of servers. A group may lack what is between these moments. */
+    /** Each address leads to the next group of servers. A group may have lost what is between these moments. */
     var groups = 0
     var hole: (Int) -> LongRange? = { null }
     var broken: (Long) -> Boolean = { false }
@@ -35,11 +35,13 @@ private class FakeTimeshift(var nowMs: Long) : TextLoader {
         val start = if (nowMs - from in 100 * 60_000L until 120 * 60_000L) nowMs - 100 * 60_000L else from + slid
         val first = Math.floorDiv(start + late, 6_000L) * 6_000
         val gap = hole(group)
-        // It stops where it lacks something, or begins after that.
-        val last = minOf(start + holds, nowMs - 20_000, gap?.first?.takeIf { it > first } ?: Long.MAX_VALUE)
+        val last = minOf(start + holds, nowMs - 20_000)
         return url to buildString {
             appendLine("#EXTM3U")
-            for (t in first until last - 6_000 step 6_000) if (gap == null || t !in gap) appendLine("#EXT-X-PROGRAM-DATE-TIME:${Instant.ofEpochMilli(t)}\n#EXTINF:6.000,\nseg-$t.ts?w=$from")
+            // What is left is closed up and dated as if nothing were missing; the names tell what is really there.
+            (first until last - 6_000 step 6_000).filter { gap == null || it !in gap }.forEachIndexed { i, t ->
+                appendLine("#EXT-X-PROGRAM-DATE-TIME:${Instant.ofEpochMilli(first + i * 6_000L)}\n#EXTINF:6.000,\nseg-$t.ts?w=$from")
+            }
         }
     }
 
@@ -135,18 +137,19 @@ class HlsArchiveTest {
         for (age in 205L..320L step 5) assertEquals("$age min ago", 200 * min, open(FakeTimeshift(t0 + age * min).apply { holds = 90 * min }, 200).heldMs)
     }
 
-    @Test fun whatAServerLacksIsTakenFromAnother() = runTest {
-        val server = FakeTimeshift(t0 + 600 * min).apply { hole = { n -> if (n < 4) t0 + 30 * min..t0 + 40 * min else null } }
+    @Test fun aServerThatLostAPartIsLeftForAnother() = runTest {
+        val server = FakeTimeshift(t0 + 600 * min).apply { hole = { n -> if (n < 4) t0 + 30 * min..t0 + 33 * min else null } }
         val a = open(server, 120)
         assertEquals(120 * min, a.heldMs)
+        assertTrue(a.rejectedAnswers > 0)
         val s = segments(a.playlist("quality0.m3u8"))
         assertEquals((s.first()..s.last() step 6_000).toList(), s)
     }
 
-    @Test fun whatEveryServerLacksEndsTheProgrammeEarly() = runTest {
-        val server = FakeTimeshift(t0 + 600 * min).apply { hole = { t0 + 30 * min..t0 + 40 * min } }
-        assertTrue(open(server, 60).heldMs in 29 * min..31 * min)
-        assertTrue(server.asked.size < 20)
+    @Test fun whatEveryServerLostIsNotAskedForWithoutEnd() = runTest {
+        val server = FakeTimeshift(t0 + 600 * min).apply { hole = { t0 + 30 * min..t0 + 33 * min } }
+        assertEquals(60 * min, open(server, 60).heldMs)
+        assertEquals(2 * TimeshiftRules.TRIES, server.asked.size)
     }
 
     @Test fun onAirItLeavesAServerThatHasStopped() = runTest {

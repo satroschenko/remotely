@@ -60,7 +60,7 @@ class ArchiveStreamTest {
                     }
                     "q.m3u8" -> ok(buildString {
                         appendLine("#EXTM3U")
-                        for (t in start - 30_000 + url.queryParameter("late")!!.toLong() until end + 60_000 step 6_000)
+                        for (t in start - 30_000 + url.queryParameter("late")!!.toLong() until start + 100 * 60_000L step 6_000)
                             appendLine("#EXT-X-PROGRAM-DATE-TIME:${Instant.ofEpochMilli(t)}\n#EXTINF:6.000,\ns$t.ts")
                     })
                     else -> MockResponse().setResponseCode(404)
@@ -104,6 +104,7 @@ class ArchiveStreamTest {
     @Test fun answerWithoutTheStartIsAskedForAgain() {
         lateMs = listOf(400_000L, 12_000L)
         assertEquals(0L, open().timeshift().missingStartMs)
+        assertEquals(2, timeshifts)
     }
 
     @Test fun recordingIsPlayedWhenTheTimeshiftDoesNotAnswer() {
