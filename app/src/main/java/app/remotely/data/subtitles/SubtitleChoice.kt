@@ -1,4 +1,4 @@
-package app.remotely.player
+package app.remotely.data.subtitles
 
 object SubtitleChoice {
     /**

@@ -127,6 +127,7 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
     private var epgJob: Job? = null
     private val seek = SeekAccumulator()
     private var timeline: List<Programme> = emptyList()
+    private var timelineJob: Job? = null
 
     init {
         // The stream was opened again (a reconnect, the app back from the background): it plays at the live edge.
@@ -701,8 +702,20 @@ class PlaybackViewModel(private val c: AppContainer) : ViewModel() {
         _ui.update { it.copy(overlay = Overlay.NONE, epg = null, current = ch, bannerVisible = false, archive = ArchiveUi(p, positionMs = offsetMs)) }
         player.play(PlaybackTarget.Archive(ch, p, offsetMs))
         showControls()
-        viewModelScope.launch { timeline = runCatching { c.epg.around(ch.code, p.startMs) }.getOrDefault(listOf(p)) }
+        loadTimeline(ch, p)
         ensureArchiveTicker()
+    }
+
+    /**
+     * The guide around [p]. Until it comes the old one serves only if [p] is in it: a seek must not look for its
+     * place among another channel's programmes.
+     */
+    private fun loadTimeline(ch: Channel, p: Programme) {
+        if (p !in timeline) timeline = emptyList()
+        timelineJob?.cancel()
+        timelineJob = viewModelScope.launch {
+            timeline = runCatching { c.epg.around(ch.code, p.startMs) }.getOrElse { if (it is CancellationException) throw it else listOf(p) }
+        }
     }
 
     private fun exitArchiveState() {

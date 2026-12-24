@@ -12,16 +12,25 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import app.remotely.data.archive.HlsArchive
+import app.remotely.data.repo.StreamLink
+import app.remotely.data.subtitles.SubtitleChoice
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,7 +38,7 @@ import okhttp3.OkHttpClient
 
 /** Media3 ExoPlayer behind [MediaEngine]. Must be used on the main thread. */
 @UnstableApi
-class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
+class ExoEngine(context: Context, httpClient: OkHttpClient, scope: CoroutineScope) : MediaEngine {
     private val trackSelector = DefaultTrackSelector(context)
     private var isLive = true
 
@@ -45,6 +54,8 @@ class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
         }
     }
 
+    private val network: DataSource.Factory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(httpClient))
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setTrackSelector(trackSelector)
         // The picture starts after 1 s of video instead of the default 2.5 s: zapping feels like a TV.
@@ -56,10 +67,6 @@ class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
                 START_BUFFER_MS,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
             ).build(),
-        )
-        .setMediaSourceFactory(
-            // data: for the archive manifests downloaded and fixed up beforehand (see ArchiveManifest).
-            DashMediaSource.Factory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(httpClient))).setLoadErrorHandlingPolicy(loadErrors),
         )
         .build()
     private var listener: MediaEngine.Listener? = null
@@ -74,6 +81,11 @@ class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
             override fun onTracksChanged(tracks: Tracks) {
                 if (subtitles) chooseSubtitles(tracks)
                 onTracks(tracks)
+            }
+
+            override fun onCues(cueGroup: CueGroup) {
+                _subtitleText.value = cueGroup.cues.mapNotNull { it.text?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                    .joinToString("\n").let(SubtitleChoice::fixText)
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -101,18 +113,35 @@ class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
         this.listener = listener
     }
 
-    override fun open(url: String, isLive: Boolean, startPositionMs: Long) {
+    /** How far into the stream the programme begins: a segment holds a little of what was before it. */
+    private var leadMs = 0L
+
+    override fun open(link: StreamLink, isLive: Boolean, startPositionMs: Long) {
         this.isLive = isLive
         _tracks.value = StreamTracks()
         audioApplied = false
         trackSelector.parameters = trackSelector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
-        val item = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_MPD).build()
-        if (isLive) player.setMediaItem(item) else player.setMediaItem(item, startPositionMs)
+        val archive = link as? StreamLink.Archive
+        leadMs = archive?.archive?.leadMs ?: 0
+        archiveSubtitles.follow(archive?.subtitles)
+        val source = source(link)
+        if (isLive) player.setMediaSource(source) else player.setMediaSource(source, startPositionMs + leadMs)
         player.prepare()
         player.playWhenReady = true
     }
 
+    private fun source(link: StreamLink): MediaSource = when (link) {
+        is StreamLink.Dash -> DashMediaSource.Factory(network).setLoadErrorHandlingPolicy(loadErrors).createMediaSource(
+            MediaItem.Builder().setUri(link.url).setMimeType(MimeTypes.APPLICATION_MPD).build(),
+        )
+        is StreamLink.Archive -> HlsMediaSource.Factory(ArchiveDataSource.Factory(link.archive, network)).setLoadErrorHandlingPolicy(loadErrors)
+            // Zala's HLS has no captions; left to itself the player lists an empty caption track.
+            .setExtractorFactory(DefaultHlsExtractorFactory(0, false))
+            .createMediaSource(MediaItem.fromUri(ArchiveDataSource.uri(HlsArchive.MASTER)))
+    }
+
     override fun stop() {
+        archiveSubtitles.follow(null)
         player.stop()
         player.clearMediaItems()
     }
@@ -121,7 +150,7 @@ class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
         player.playWhenReady = !paused
     }
 
-    override fun seekTo(positionMs: Long) = player.seekTo(positionMs.coerceAtLeast(0))
+    override fun seekTo(positionMs: Long) = player.seekTo((positionMs + leadMs).coerceAtLeast(0))
 
     override fun seekToLive() {
         player.seekToDefaultPosition()
@@ -145,9 +174,20 @@ class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
     }
 
     private var subtitles = false
+    private val _subtitleText = MutableStateFlow("")
+    /** What is said on screen now: from the stream itself on air, from [archiveSubtitles] in the archive. */
+    val subtitleText: StateFlow<String> = _subtitleText.asStateFlow()
+
+    private val archiveSubtitles = SubtitleFollower(
+        scope,
+        pictureMs = { progressMarker.takeIf { it > player.currentPosition } },
+        onExist = { _tracks.value = _tracks.value.copy(subtitles = true) },
+        onText = { _subtitleText.value = SubtitleChoice.fixText(it) },
+    )
 
     override fun setSubtitles(on: Boolean) {
         subtitles = on
+        archiveSubtitles.enabled = on
         trackSelector.parameters = trackSelector.buildUponParameters()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !on)
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -195,7 +235,7 @@ class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
             bestHeight = bestHeight(tracks),
             audio = languages,
             selectedAudio = audio.indexOfFirst { it.isSelected }.coerceAtLeast(0),
-            subtitles = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
+            subtitles = _tracks.value.subtitles || tracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
         )
     }
 
@@ -238,8 +278,8 @@ class ExoEngine(context: Context, httpClient: OkHttpClient) : MediaEngine {
             else -> EngineState.IDLE
         }
     override val playWhenReady: Boolean get() = player.playWhenReady
-    override val positionMs: Long get() = player.currentPosition
-    override val durationMs: Long get() = player.duration.takeIf { it != C.TIME_UNSET } ?: 0
+    override val positionMs: Long get() = (player.currentPosition - leadMs).coerceAtLeast(0)
+    override val durationMs: Long get() = player.duration.takeIf { it != C.TIME_UNSET }?.minus(leadMs) ?: 0
     override val progressMarker: Long
         get() {
             val tl = player.currentTimeline

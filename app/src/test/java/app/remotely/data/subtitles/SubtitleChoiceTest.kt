@@ -1,4 +1,4 @@
-package app.remotely.player
+package app.remotely.data.subtitles
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

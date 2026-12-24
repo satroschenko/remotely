@@ -81,7 +81,7 @@ class AppContainer(context: Context) {
     )
 
     val network = NetworkMonitor(context)
-    val engine = ExoEngine(context, httpClient)
+    val engine = ExoEngine(context, httpClient, appScope)
     val blackouts: BlackoutSchedule = BlackoutSchedule({ session.withSession { api.blackouts(it) } }, clock, log, File(context.filesDir, "cache/blackouts.json"), onLoaded = { player.recheckBlackout() })
     val player: PlayerController = PlayerController(engine, playback, clock, appScope, log, blackoutUntil = { blackouts.until(it.code) })
 

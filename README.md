@@ -298,7 +298,8 @@ https://github.com/satroschenko/remotely/releases/latest/download/Remotely.apk.
 Kotlin 2.3, Compose for TV, Media3 ExoPlayer (DASH), OkHttp, DataStore. Android 7+ (minSdk 24, core library desugaring for java.time).
 
 Официальное приложение — WebView-обёртка ZTE над порталом `tv.zala.by`. Remotely обращается к тому же
-порталу напрямую: вход в 4 шага, JSON-эндпоинты каналов, категорий и программы, DASH-потоки без DRM (эфир и архив).
+порталу напрямую: вход в 4 шага, JSON-эндпоинты каналов, категорий и программы, потоки без DRM
+(эфир — DASH, архив — HLS, субтитры архива — из DASH).
 Описание API и решения — в [спецификации](docs/superpowers/specs/2026-10-15-zala-tv-design.md).
 
 ```

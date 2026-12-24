@@ -9,6 +9,7 @@ import app.remotely.data.api.ArchiveUnavailableException
 import app.remotely.data.api.BadCredentialsException
 import app.remotely.data.api.Channel
 import app.remotely.data.api.Programme
+import app.remotely.data.repo.StreamLink
 import app.remotely.data.repo.StreamSource
 import app.remotely.data.session.NotLoggedInException
 import kotlinx.coroutines.CancellationException
@@ -31,7 +32,7 @@ interface MediaEngine {
     }
 
     fun setListener(listener: Listener?)
-    fun open(url: String, isLive: Boolean, startPositionMs: Long)
+    fun open(link: StreamLink, isLive: Boolean, startPositionMs: Long)
     fun stop()
     fun setPaused(paused: Boolean)
     fun seekTo(positionMs: Long)
@@ -107,9 +108,6 @@ class PlayerController(
     private var archivePositionMs = 0L
     /** The engine already plays the current target (not the previous one while a new link is fetched). */
     private var engineOnTarget = false
-    /** The recording on screen is a growing stream (a programme on air): it does not end where the programme does. */
-    private var growingArchive = false
-    private var growingEndSent = false
     private var openPaused = false
     /** 404s in a row for the current recording, and where it happened. */
     private var notFoundTries = 0
@@ -152,21 +150,18 @@ class PlayerController(
         if (target is PlaybackTarget.Live) blackoutUntil(target.channel)?.let { return blackout(target, it) }
         _state.update { it.copy(phase = phase, paused = false) }
         if (target is PlaybackTarget.Archive) coveredUntilMs = minOf(target.programme.endMs, clock.nowMs())
-        growingArchive = false
-        growingEndSent = false
         openJob = scope.launch {
             try {
-                val url = when (target) {
-                    is PlaybackTarget.Live -> streams.liveUrl(target.channel)
-                    is PlaybackTarget.Archive -> streams.archiveUrl(target.channel, target.programme).also {
-                        growingArchive = it.growing
-                        if (it.growing) coveredUntilMs = target.programme.endMs
-                    }.url
+                val link = when (target) {
+                    is PlaybackTarget.Live -> streams.live(target.channel)
+                    is PlaybackTarget.Archive -> streams.archive(target.channel, target.programme).also {
+                        if (it.grows) coveredUntilMs = target.programme.endMs
+                    }.link
                 }
                 if (target is PlaybackTarget.Archive) log.add("Открываю запись «${target.programme.title}» с ${mmss(archivePositionMs)}")
                 watchdog.reset(clock.nowMs())
                 freeze.reset(clock.nowMs())
-                engine.open(url, target is PlaybackTarget.Live, if (target is PlaybackTarget.Archive) archivePositionMs else 0)
+                engine.open(link, target is PlaybackTarget.Live, if (target is PlaybackTarget.Archive) archivePositionMs else 0)
                 engineOnTarget = true
                 if (openPaused) {
                     openPaused = false
@@ -217,13 +212,6 @@ class PlayerController(
         if (s.target is PlaybackTarget.Archive && engineOnTarget && engine.state == EngineState.READY) {
             archivePositionMs = engine.positionMs
             if (archivePositionMs > notFoundAtMs + NOT_FOUND_CLEAR_MS) resetNotFound()
-            // A growing stream goes on into the next programme: for the viewer this one is over.
-            val p = (s.target as PlaybackTarget.Archive).programme
-            if (growingArchive && !growingEndSent && archivePositionMs >= p.endMs - p.startMs) {
-                growingEndSent = true
-                log.add("Передача «${p.title}» кончилась")
-                _events.tryEmit(PlayerEvent.RecordingEnded(s.target, archivePositionMs, coveredUntilMs))
-            }
         }
         if (s.phase != Phase.PLAYING && s.phase != Phase.CONNECTING) return
         if (s.paused) return
@@ -438,7 +426,6 @@ class PlayerController(
 
     override fun onError(behindLiveWindow: Boolean, message: String, notFound: NotFound?) {
         val t = _state.value.target
-        // A growing recording keeps the last 100 minutes or so: further back it is asked for again from there.
         if (behindLiveWindow && t !is PlaybackTarget.Archive) {
             engine.seekToLive()
             return

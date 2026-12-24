@@ -222,11 +222,19 @@ class ZalaApi(
             .build(),
     ))
 
-    /** A stream manifest as the player would get it: the address it finally came from and its text. */
-    suspend fun manifest(url: String): Pair<String, String> = withContext(Dispatchers.IO) {
+    /** A stream's playlist or manifest: the address it finally came from and its text. */
+    suspend fun text(url: String): Pair<String, String> = withContext(Dispatchers.IO) {
         client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             resp.request.url.toString() to (resp.body?.string() ?: "")
+        }
+    }
+
+    /** A piece of a stream as it is. */
+    suspend fun bytes(url: String): ByteArray = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            resp.body?.bytes() ?: ByteArray(0)
         }
     }
 

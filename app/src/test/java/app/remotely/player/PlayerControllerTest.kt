@@ -7,6 +7,7 @@ import app.remotely.data.api.BadCredentialsException
 import app.remotely.data.api.Channel
 import app.remotely.data.api.Programme
 import app.remotely.data.repo.ArchiveStream
+import app.remotely.data.repo.StreamLink
 import app.remotely.data.repo.StreamSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
@@ -35,8 +36,8 @@ class FakeEngine : MediaEngine {
     var videoRestarts = 0
     override fun restartVideo() { videoRestarts++ }
     override fun setListener(listener: MediaEngine.Listener?) { l = listener }
-    override fun open(url: String, isLive: Boolean, startPositionMs: Long) {
-        opened += url to startPositionMs; state = EngineState.BUFFERING; playWhenReady = true
+    override fun open(link: StreamLink, isLive: Boolean, startPositionMs: Long) {
+        opened += (link as StreamLink.Dash).url to startPositionMs; state = EngineState.BUFFERING; playWhenReady = true
     }
     override fun stop() { stops++; state = EngineState.IDLE; playWhenReady = false }
     override fun setPaused(paused: Boolean) { playWhenReady = !paused }
@@ -55,15 +56,15 @@ class FakeStreams : StreamSource {
     var liveDelayMs = 0L
     /** Archive answers as a growing stream (a programme on air). */
     var growing = false
-    override suspend fun liveUrl(ch: Channel): String {
+    override suspend fun live(ch: Channel): StreamLink {
         kotlinx.coroutines.delay(liveDelayMs)
         if (failures > 0) { failures--; throw error() }
-        return "live-${ch.code}-${++n}"
+        return StreamLink.Dash("live-${ch.code}-${++n}")
     }
-    override suspend fun archiveUrl(ch: Channel, p: Programme): ArchiveStream {
+    override suspend fun archive(ch: Channel, p: Programme): ArchiveStream {
         kotlinx.coroutines.delay(delayMs)
         if (failures > 0) { failures--; throw error() }
-        return ArchiveStream("rec-${p.code}-${++n}", growing)
+        return ArchiveStream(StreamLink.Dash("rec-${p.code}-${++n}"), growing)
     }
 }
 
@@ -315,7 +316,7 @@ class PlayerControllerTest {
         assertEquals(prog.endMs, c.coveredUntilMs)
     }
 
-    @Test fun growingRecordingEndsOnceAtTheProgrammeEnd() = runTest {
+    @Test fun growingRecordingIsOverWhenItsStreamEnds() = runTest {
         val (c, e, s) = setup()
         val events = events(c)
         s.growing = true
@@ -323,15 +324,9 @@ class PlayerControllerTest {
         c.play(PlaybackTarget.Archive(ch, prog, 1_100_000))
         runCurrent()
         e.ready()
-        e.progressMarker = 1
-        advanceTimeBy(1_100)
-        assertTrue(events.isEmpty())
-        // The stream goes on into the next programme; the programme is over for the viewer.
         e.positionMs = prog.endMs - prog.startMs
-        e.progressMarker = 2
-        advanceTimeBy(1_100)
-        e.progressMarker = 3
-        advanceTimeBy(1_100)
+        e.state = EngineState.ENDED
+        e.l!!.onStateChanged(EngineState.ENDED)
         runCurrent()
         assertEquals(PlayerEvent.RecordingEnded(PlaybackTarget.Archive(ch, prog, 1_100_000), prog.endMs - prog.startMs, prog.endMs), events.single())
     }

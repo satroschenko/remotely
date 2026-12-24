@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import androidx.compose.foundation.layout.padding
@@ -65,9 +66,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.tv.material3.Text
 import androidx.compose.ui.unit.sp
-import androidx.media3.common.text.CueGroup
 import app.remotely.data.repo.ChannelDial
-import app.remotely.player.SubtitleChoice
 import androidx.media3.ui.PlayerView
 import app.remotely.AppContainer
 import app.remotely.player.Phase
@@ -295,7 +294,7 @@ fun PlaybackScreen(c: AppContainer, onOpenSettings: () -> Unit, onNeedLogin: () 
         }
 
         // Not under the banner or the archive controls: they would cover each other.
-        if (!withPanel && !ui.bannerVisible && ui.archive?.controlsVisible != true) Subtitles(c.engine.player)
+        if (!withPanel && !ui.bannerVisible && ui.archive?.controlsVisible != true) Subtitles(c.engine.subtitleText)
         // Touch: a tap on the small video goes back to fullscreen, as OK on the channel in the list.
         if (withPanel && ui.dialog == null) {
             Box(
@@ -428,19 +427,8 @@ private fun archiveKeys(
 
 /** Subtitles like on Apple TV: all lines on one slightly transparent box with rounded corners. */
 @Composable
-private fun BoxScope.Subtitles(exo: Player) {
-    var text by remember { mutableStateOf("") }
-    DisposableEffect(exo) {
-        val l = object : Player.Listener {
-            override fun onCues(cueGroup: CueGroup) {
-                text = cueGroup.cues.mapNotNull { it.text?.toString()?.trim()?.takeIf(String::isNotEmpty) }
-                    .joinToString("\n").let(SubtitleChoice::fixText)
-            }
-        }
-        exo.addListener(l)
-        text = exo.currentCues.cues.mapNotNull { it.text?.toString()?.trim()?.takeIf(String::isNotEmpty) }.joinToString("\n").let(SubtitleChoice::fixText)
-        onDispose { exo.removeListener(l) }
-    }
+private fun BoxScope.Subtitles(lines: StateFlow<String>) {
+    val text by lines.collectAsState()
     if (text.isEmpty()) return
     Text(
         text,
