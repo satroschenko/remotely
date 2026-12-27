@@ -63,7 +63,8 @@ class ExoEngine(context: Context, httpClient: OkHttpClient, scope: CoroutineScop
     @Volatile private var softwareDecoder = false
     private val codecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
         val infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
-        if (softwareDecoder) infos.filterNot(MediaCodecInfo::hardwareAccelerated) else infos
+        // Sound asks here too and stays as it is; a format with no software decoder keeps the hardware one.
+        if (softwareDecoder && MimeTypes.isVideo(mimeType)) infos.filterNot(MediaCodecInfo::hardwareAccelerated).ifEmpty { infos } else infos
     }
 
     val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setMediaCodecSelector(codecSelector))
