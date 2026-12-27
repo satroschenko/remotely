@@ -35,6 +35,8 @@ data class Settings(
     val fontSize: FontSize = FontSize.LARGE,
     val quality: Quality = Quality.AUTO,
     val autostart: Boolean = false,
+    /** Software video decoder instead of hardware; helps when a box's hardware decoder glitches. */
+    val softwareDecoder: Boolean = false,
     /** Zala's subtitles where a channel has them (about a quarter of the channels). */
     val subtitles: Boolean = false,
     /** A coloured stripe by genre at programmes (guide, list preview, banner). */

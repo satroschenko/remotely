@@ -19,10 +19,13 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -56,7 +59,14 @@ class ExoEngine(context: Context, httpClient: OkHttpClient, scope: CoroutineScop
 
     private val network: DataSource.Factory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(httpClient))
 
-    val player: ExoPlayer = ExoPlayer.Builder(context)
+    /** Live switch: the selector reads this on the next decoder creation, no player rebuild needed. */
+    @Volatile private var softwareDecoder = false
+    private val codecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
+        val infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
+        if (softwareDecoder) infos.filterNot(MediaCodecInfo::hardwareAccelerated) else infos
+    }
+
+    val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setMediaCodecSelector(codecSelector))
         .setTrackSelector(trackSelector)
         // The picture starts after 1 s of video instead of the default 2.5 s: zapping feels like a TV.
         // After a stall the default (5 s) stays, so a slow connection does not stutter over and over.
@@ -69,6 +79,13 @@ class ExoEngine(context: Context, httpClient: OkHttpClient, scope: CoroutineScop
             ).build(),
         )
         .build()
+
+    /** Software video decoding instead of hardware acceleration; takes effect on the next video decoder. */
+    fun setSoftwareDecoder(on: Boolean) {
+        if (softwareDecoder == on) return
+        softwareDecoder = on
+        restartVideo()
+    }
     private var listener: MediaEngine.Listener? = null
     private val window = Timeline.Window()
 

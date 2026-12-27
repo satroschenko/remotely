@@ -98,6 +98,9 @@ class AppContainer(context: Context) {
         appScope.launch {
             settings.settings.map { it.subtitles }.distinctUntilChanged().collect { player.setSubtitles(it) }
         }
+        appScope.launch {
+            settings.settings.map { it.softwareDecoder }.distinctUntilChanged().collect { engine.setSoftwareDecoder(it) }
+        }
         // A new language: the screen follows at once; the portal session switches, then categories and programmes
         // come again, translated where the portal has them.
         appScope.launch {

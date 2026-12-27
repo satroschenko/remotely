@@ -278,6 +278,12 @@ private fun PicturePage(c: AppContainer) {
                 }
             }
             item {
+                // Turns off hardware video decoding; helps on boxes whose hardware decoder freezes the picture.
+                Item(tr("Программное декодирование видео", "Праграмнае дэкадаванне відэа", "Software video decoding"), yesNo(s.softwareDecoder)) {
+                    scope.launch { c.settings.update { it.copy(softwareDecoder = !it.softwareDecoder) } }
+                }
+            }
+            item {
                 Item(tr("Размер шрифта", "Памер шрыфта", "Text size"), s.fontSize.label) {
                     scope.launch { c.settings.update { it.copy(fontSize = it.fontSize.next()) } }
                 }
