@@ -31,6 +31,10 @@ object ZalaTime {
 
     fun ddmmyyyy(epochMs: Long): String = DMY.format(Instant.ofEpochMilli(epochMs).atZone(MINSK))
 
+    private val DMY_HMS = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")
+
+    fun dateTime(epochMs: Long): String = DMY_HMS.format(Instant.ofEpochMilli(epochMs).atZone(MINSK))
+
     fun localDate(epochMs: Long): LocalDate = Instant.ofEpochMilli(epochMs).atZone(MINSK).toLocalDate()
 
     /** [start, end) of a Minsk calendar day in epoch ms. */

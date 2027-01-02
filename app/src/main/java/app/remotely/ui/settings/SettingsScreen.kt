@@ -438,6 +438,7 @@ private fun AboutPage(c: AppContainer, returnFrom: Page?, open: (Page) -> Unit) 
 }
 private fun serverResultText(r: ServerSettings.Result, saving: Boolean): String = when (r) {
     ServerSettings.Result.Saved -> tr("Настройки сохранены на сервер", "Налады захаваны на сервер", "Settings saved to the server")
+    ServerSettings.Result.Partial -> tr("Сохранено не полностью. Повторите сохранение чуть позже", "Захавана не цалкам. Паўтарыце захаванне крыху пазней", "Not fully saved. Save again a little later")
     is ServerSettings.Result.Loaded -> tr("Настройки загружены с сервера", "Налады загружаны з сервера", "Settings loaded from the server")
     ServerSettings.Result.Empty -> tr("Не удалось загрузить: на сервере нет сохранённых настроек", "Не ўдалося загрузіць: на серверы няма захаваных налад", "Could not load: nothing is saved on the server")
     ServerSettings.Result.Unreadable -> tr("Не удалось загрузить: настройки на сервере повреждены", "Не ўдалося загрузіць: налады на серверы пашкоджаны", "Could not load: the saved settings are damaged")
